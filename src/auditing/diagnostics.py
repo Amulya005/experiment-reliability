@@ -17,12 +17,7 @@ def _finding(
     p_value: float | None = None,
     not_run: bool = False,
 ) -> dict:
-    status = (
-        "not_run"
-        if not_run
-        else ("detected" if detected else "not_detected")
-    )
-
+    status = "not_run" if not_run else ("detected" if detected else "not_detected")
     return {
         "id": finding_id,
         "detected": bool(detected),

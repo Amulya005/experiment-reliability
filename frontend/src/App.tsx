@@ -1,0 +1,108 @@
+import { useEffect, useRef, useState } from 'react';
+import { Activity, ArrowDownToLine, CheckCircle2, CircleAlert, FileSpreadsheet, FlaskConical, ShieldCheck, UploadCloud, X } from 'lucide-react';
+import type { AuditReport, Finding } from './types';
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const pct = (value: number) => `${(value * 100).toFixed(2)}%`;
+const pp = (value: number) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2)} pp`;
+
+function statusLabel(status: AuditReport['overall_status']) {
+  if (status === 'review_required') return 'Review required';
+  if (status === 'incomplete_checks') return 'Incomplete checks';
+  return 'No major issues detected';
+}
+
+function FindingCard({ finding }: { finding: Finding }) {
+  const state = finding.status === 'detected' ? 'flagged' : finding.status === 'not_run' ? 'notrun' : 'clear';
+  return <article className="finding">
+    <div className="finding-top"><div><span className={`dot ${state}`} /> <strong>{finding.id.replaceAll('_', ' ')}</strong></div><span className={`pill ${state}`}>{finding.status.replaceAll('_', ' ')}</span></div>
+    <p>{finding.evidence}</p>
+    <div className="finding-detail"><b>Why it matters</b><span>{finding.potential_impact}</span></div>
+    <div className="finding-detail"><b>Recommended action</b><span>{finding.recommendation}</span></div>
+  </article>;
+}
+
+export default function App() {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [alpha, setAlpha] = useState('0.05');
+  const [allocation, setAllocation] = useState('0.5');
+  const [report, setReport] = useState<AuditReport | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [apiState, setApiState] = useState<'checking' | 'online' | 'offline'>('checking');
+
+  useEffect(() => {
+    fetch(`${API_URL}/api/health`).then(r => { if (!r.ok) throw new Error(); return r.json(); })
+      .then(() => setApiState('online')).catch(() => setApiState('offline'));
+  }, []);
+
+  const selectFile = (next: File | null) => {
+    setError(''); setReport(null);
+    if (!next) { setFile(null); return; }
+    if (!next.name.toLowerCase().endsWith('.csv')) { setError('Choose a .csv file.'); setFile(null); return; }
+    if (next.size > 10 * 1024 * 1024) { setError('File exceeds the 10 MB upload limit.'); setFile(null); return; }
+    setFile(next);
+  };
+
+  async function runAudit() {
+    if (!file) { setError('Select a CSV file first.'); return; }
+    setBusy(true); setError(''); setReport(null);
+    const body = new FormData(); body.append('file', file);
+    try {
+      const response = await fetch(`${API_URL}/api/audit?alpha=${encodeURIComponent(alpha)}&expected_allocation_ratio=${encodeURIComponent(allocation)}`, { method: 'POST', body });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || 'The audit could not be completed.');
+      setReport(payload as AuditReport);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unexpected error.');
+    } finally { setBusy(false); }
+  }
+
+  function downloadReport() {
+    if (!report) return;
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const a = document.createElement('a');
+    a.href = url; a.download = `${report.file_name.replace(/\.csv$/i, '')}-audit-report.json`; a.click(); URL.revokeObjectURL(url);
+  }
+
+  return <div className="shell">
+    <header className="topbar"><a className="brand" href="#top"><span className="brand-icon"><Activity size={19}/></span> EXPERIMENT<span className="brand-light">RELIABILITY</span></a><div className="api-indicator"><span className={`api-dot ${apiState}`} />API {apiState}</div></header>
+    <main id="top">
+      <section className="hero"><div className="eyebrow"><FlaskConical size={15}/> EXPERIMENT QUALITY WORKSPACE</div><h1>Know whether your<br/><span>experiment data</span> can be trusted.</h1><p>Analyze randomized experiments with transparent statistical inference and diagnostics for allocation, exposure, and missing outcomes.</p></section>
+      <section className="workspace">
+        <div className="section-heading"><div><span className="step">01</span><h2>Upload experiment data</h2></div><span className="muted">CSV · Up to 10 MB</span></div>
+        <div className={`dropzone ${file ? 'has-file' : ''}`} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); selectFile(e.dataTransfer.files[0] || null); }} onClick={() => inputRef.current?.click()} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click(); }}>
+          <input ref={inputRef} type="file" accept=".csv,text/csv" hidden onChange={e => selectFile(e.target.files?.[0] || null)}/>
+          {file ? <><span className="upload-icon success"><FileSpreadsheet size={25}/></span><strong>{file.name}</strong><span>{(file.size / 1024).toFixed(1)} KB · Ready to analyze</span><button className="remove-file" onClick={e => { e.stopPropagation(); selectFile(null); if (inputRef.current) inputRef.current.value = ''; }} aria-label="Remove file"><X size={16}/></button></> : <><span className="upload-icon"><UploadCloud size={26}/></span><strong>Drop your experiment CSV here</strong><span>or <em>browse files</em> on your computer</span></>}
+        </div>
+        <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code></span></div>
+        <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label></div>
+        {error && <div className="error"><CircleAlert size={17}/>{error}</div>}
+        <button className="primary" onClick={runAudit} disabled={!file || busy || apiState === 'offline'}>{busy ? <><span className="spinner"/> Analyzing experiment…</> : <>Run experiment audit <span>→</span></>}</button>
+        {apiState === 'offline' && <p className="api-help">The API is not reachable. Start the backend at <code>http://localhost:8000</code> and refresh.</p>}
+      </section>
+
+      {report && <section className="results" aria-live="polite">
+        <div className="result-heading"><div><div className="eyebrow">02 · AUDIT RESULTS</div><h2>{report.file_name}</h2><p>{report.rows_received.toLocaleString()} rows analyzed · {report.missing_outcomes.toLocaleString()} missing outcomes</p></div><button className="secondary" onClick={downloadReport}><ArrowDownToLine size={16}/> Export JSON</button></div>
+        <div className={`status-banner ${report.overall_status}`}><div className="status-symbol">{report.overall_status === 'no_major_issues_detected' ? <CheckCircle2/> : <CircleAlert/>}</div><div><strong>{statusLabel(report.overall_status)}</strong><p>{report.interpretation}</p></div></div>
+        <div className="metric-grid">
+          <Metric label="Observed ITT effect" value={pp(report.inference.observed_effect)} sub={`95% CI ${pp(report.inference.ci_low)} to ${pp(report.inference.ci_high)}`}/>
+          <Metric label="P-value" value={report.inference.p_value.toPrecision(3)} sub={`α = ${report.inference.alpha.toFixed(2)} · ${report.inference.significant ? 'Statistically significant' : 'Not statistically significant'}`}/>
+          <Metric label="Control conversion" value={pct(report.inference.control_rate)} sub={`${report.inference.control_conversions} / ${report.inference.control_n} observed`}/>
+          <Metric label="Treatment conversion" value={pct(report.inference.treatment_rate)} sub={`${report.inference.treatment_conversions} / ${report.inference.treatment_n} observed`}/>
+        </div>
+        <div className="method-note"><b>Inference method:</b> {report.inference.test_method.replaceAll('_', ' ')} · Two-sided test · Assignment-based intention-to-treat estimate.</div>
+        <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
+        <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
+        <div className="caveat"><b>Interpretation boundary</b><p>{report.decision_guidance} An audit status does not prove an experiment valid or invalid. Diagnostics are screening signals and should be interpreted in the context of the randomization design and data collection process.</p></div>
+        <div className="privacy"><ShieldCheck size={16}/>{report.privacy}</div>
+      </section>}
+      <footer><span>EXPERIMENT RELIABILITY · RESEARCH PROTOTYPE</span><span>Transparent inference. No automatic ship / no-ship decisions.</span></footer>
+    </main>
+  </div>;
+}
+
+function Metric({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return <div className="metric"><span>{label}</span><strong>{value}</strong><small>{sub}</small></div>;
+}
