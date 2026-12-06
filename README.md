@@ -3,7 +3,7 @@
 
 A Python research project for evaluating A/B test inference and auditing common experiment-data quality problems using controlled, reproducible simulations.
 
-## Current Implementation
+## Current implementation
 
 The repository currently includes:
 
@@ -14,17 +14,15 @@ The repository currently includes:
 - Controlled clean, SRM, exposure-leakage, differential-missingness, and compound simulation scenarios.
 - Evaluation of Type I error, directional power, bias, RMSE, confidence-interval coverage, and diagnostic detection metrics.
 - A repeated-peeking demonstration showing the risk of unadjusted repeated fixed-sample testing.
-- Hillstrom email-campaign analysis using a real-world dataset.
-- Dataset profiling and logical consistency checks.
 - Automated unit and reproducibility tests.
 
 This is a research prototype. Diagnostic alerts are evidence for investigation, not automatic proof that an experiment is invalid. Synthetic benchmark results must not be described as production performance or measured business impact.
 
-## Research Question
+## Research question
 
 Can an automated experiment-auditing workflow identify common data and design anomalies and communicate evidence that helps analysts assess the reliability of A/B test conclusions?
 
-## Repository Structure
+## Repository structure
 
 ```text
 experiment-reliability/
@@ -58,25 +56,26 @@ python -m venv .venv
 python -m pip install -r requirements-core.txt
 ```
 
-## Run the Tests
+Run the tests:
 
 ```powershell
 python -m pytest -q
 ```
 
-## Run the Benchmark
+Run the benchmark:
 
 ```powershell
 python -m src.experiments.run_benchmark
 ```
 
-## Run the Repeated-Peeking Demonstration
+Run the repeated-peeking demonstration:
 
 ```powershell
 python -m src.experiments.run_peeking --repetitions 1000 --n-users 10000
 ```
 
-## Run the Hillstrom Real-Data Analysis
+See [INSTALL_GUIDE.md](INSTALL_GUIDE.md) for additional commands and output descriptions, and [docs/benchmark_methodology.md](docs/benchmark_methodology.md) for assumptions and evaluation design.
+## Hillstrom Real-Data Analysis
 
 The Hillstrom dataset must be available at `data/raw/hillstrom.csv`.
 
@@ -84,47 +83,21 @@ Run the statistical analysis:
 
 ```powershell
 python -m src.statistics.analyze_hillstrom
-```
+## Dataset Profiling
 
 Run the dataset profiler and consistency investigation:
 
 ```powershell
 python -m src.data.profile_hillstrom
-```
+## Interpreting results
 
-The profiler reports:
-
-- Dataset shape and data types.
-- Exact duplicate rows.
-- Missing values.
-- Categorical distributions.
-- Numeric distributions.
-- Binary column values.
-- Assignment group counts.
-- Spending distributions.
-- Conversion and visit consistency.
-- Spending by conversion and experiment group.
-- Logical validation checks.
-
-See [reports/hillstrom_real_data_results.md](reports/hillstrom_real_data_results.md) for the recorded results, data-quality notes, statistical methods, and limitations.
-
-## Documentation
-
-- [INSTALL_GUIDE.md](INSTALL_GUIDE.md): Additional commands and output descriptions.
-- [docs/benchmark_methodology.md](docs/benchmark_methodology.md): Simulation assumptions and evaluation design.
-- [reports/hillstrom_real_data_results.md](reports/hillstrom_real_data_results.md): Hillstrom dataset analysis.
-
-## Interpreting Results
-
-The checked-in benchmark reports are reproducible outputs from the documented synthetic data-generating mechanisms. They quantify behavior under those assumptions only.
-
-Monte Carlo intervals describe simulation uncertainty; they do not establish whether the simulation mechanisms represent a real experimentation platform.
+The checked-in reports are reproducible outputs from the documented synthetic data-generating mechanisms. They quantify behavior under those assumptions only. Monte Carlo intervals describe simulation uncertainty; they do not establish whether the simulation mechanisms represent a real experimentation platform.
 
 The SRM diagnostic assumes independent Bernoulli assignment at the configured allocation probability. Experiments using fixed-size, blocked, clustered, or stratified randomization require design-matched diagnostics.
 
 The primary analysis excludes missing outcomes from complete-case conversion rates and reports missingness separately. Complete-case estimates can be biased when missingness depends on treatment or outcome; the current implementation flags this risk but does not correct it.
 
-## Current Limitations and Next Research Steps
+## Current limitations and next research steps
 
 - Evaluate test calibration over a broader grid of sample sizes, baseline rates, and effect sizes, including sparse outcomes.
 - Compare the current screening-based test-selection policy with randomization-based and other inferential procedures.
@@ -135,14 +108,76 @@ The primary analysis excludes missing outcomes from complete-case conversion rat
 
 ## Reproducibility
 
-Simulation functions accept explicit random seeds. Tests cover core calculations, validation, controlled scenarios, diagnostics, and deterministic benchmark smoke runs.
-
-The full benchmark reports are generated by:
-
-```powershell
-python -m src.experiments.run_benchmark
-```
+Simulation functions accept explicit random seeds. Tests cover core calculations, validation, controlled scenarios, diagnostics, and deterministic benchmark smoke runs. The full benchmark reports are generated by the command above.
 
 ## License
 
 License to be determined.
+
+## Web Application (API + React UI)
+
+The repository now includes an initial full-stack application around the research core:
+
+- FastAPI API for health checks and in-memory CSV auditing.
+- CSV schema validation, upload-size and row limits, and clear client errors.
+- React + TypeScript interface for CSV upload, audit configuration, inference results, diagnostic findings, and JSON report export.
+- No database or file persistence: uploaded CSV content is processed in memory and discarded after the request.
+- GitHub Actions test workflow for Python 3.11 and 3.12.
+
+### 1. Start the API (PowerShell, from repository root)
+
+```powershell
+python -m pip install -r requirements-core.txt -r backend/requirements.txt
+uvicorn backend.app.main:app --reload --port 8000
+```
+
+API health: `http://localhost:8000/api/health`
+Interactive API docs: `http://localhost:8000/docs`
+
+### 2. Start the React frontend (second terminal)
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The UI expects the API at `http://localhost:8000`; set `VITE_API_URL` before starting Vite if the API runs elsewhere.
+
+### 3. CSV contract
+
+Required columns:
+
+- `assigned_treatment`: 0 for control, 1 for treatment.
+- `converted`: 0 or 1; blank values are treated as missing outcomes.
+
+Optional column:
+
+- `exposed_treatment`: 0 or 1; used to compare observed exposure with randomized assignment.
+
+Other columns are rejected in this first API release so the accepted analysis schema is explicit. The API defaults to a 50/50 allocation and alpha 0.05. Both can be changed in the UI/API request.
+
+### 4. Run API and core tests
+
+```powershell
+python -m pytest -q
+```
+
+### 5. Docker Compose
+
+From the repository root, if Docker Desktop is installed:
+
+```powershell
+docker compose up --build
+```
+
+Frontend: `http://localhost:8080`
+API docs: `http://localhost:8000/docs`
+
+### Product limitations (initial MVP)
+
+- No accounts, authentication, saved experiment history, database, or multi-user isolation.
+- CSVs are limited to 10 MB and 250,000 rows by default; configure through environment variables.
+- No cloud deployment is configured. Deploy only after adding authentication, rate limiting, HTTPS, operational logging, and a privacy/data-retention review.
+- The current diagnostics are screening rules, not proof of validity. SRM currently assumes independent Bernoulli assignment; blocked, clustered, or fixed-size designs need design-matched methods.
+- The API does not store uploaded data. Reverse proxies and hosting platforms may still maintain request metadata/logs; production privacy claims require infrastructure review.
