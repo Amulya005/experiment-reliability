@@ -1,136 +1,188 @@
-# Annual temperature anomalies relative to the pre-industrial period - Data package
 
-This data package contains the data that powers the chart ["Annual temperature anomalies relative to the pre-industrial period"](https://ourworldindata.org/grapher/temperature-anomaly?v=1&csvType=full&useColumnShortNames=false) on the Our World in Data website.
+# Experiment Reliability Core
 
-## CSV Structure
+A Python research project for evaluating A/B test inference and auditing common experiment-data quality problems using controlled, reproducible simulations.
 
-The high level structure of the CSV file is that each row is an observation for an entity (usually a country or region) and a timepoint (usually a year).
+## Current implementation
 
-The first two columns in the CSV file are "Entity" and "Code". "Entity" is the name of the entity (e.g. "United States"). "Code" is the OWID internal entity code that we use if the entity is a country or region. For normal countries, this is the same as the [iso alpha-3](https://en.wikipedia.org/wiki/ISO_3166-1_alpha-3) code of the entity (e.g. "USA") - for non-standard countries like historical countries these are custom codes.
+The repository currently includes:
 
-The third column is either "Year" or "Day". If the data is annual, this is "Year" and contains only the year as an integer. If the column is "Day", the column contains a date string in the form "YYYY-MM-DD".
+- Assignment-based complete-case analysis of binary conversion outcomes. Conversion rates, tests, and Newcombe confidence intervals use observed outcomes only.
+- Two-sided two-proportion testing for adequately populated 2x2 tables and Fisher's exact testing when any expected cell count is below five.
+- Newcombe confidence intervals for the absolute conversion-rate difference.
+- Worst-case and best-case identification bounds for the treatment-minus-control risk difference using all randomized participants. These are not confidence intervals.
+- Diagnostics for sample-ratio mismatch (SRM), assignment/exposure mismatch, and differential outcome missingness.
+- Controlled clean, SRM, exposure-leakage, differential-missingness, and compound simulation scenarios.
+- Evaluation of Type I error, directional power, bias, RMSE, confidence-interval coverage, and diagnostic detection metrics.
+- A repeated-peeking demonstration showing the risk of unadjusted repeated fixed-sample testing.
+- Automated unit and reproducibility tests.
 
-The remaining columns are the data columns, each of which is a time series. If the CSV data is downloaded using the "full data" option, then each column corresponds to one time series below. If the CSV data is downloaded using the "only selected data visible in the chart" option then the data columns are transformed depending on the chart type and thus the association with the time series might not be as straightforward.
+This is a research prototype. Diagnostic alerts are evidence for investigation, not automatic proof that an experiment is invalid. Synthetic benchmark results must not be described as production performance or measured business impact.
 
-## Metadata.json structure
+## Research question
 
-The .metadata.json file contains metadata about the data package. The "charts" key contains information to recreate the chart, like the title, subtitle etc.. The "columns" key contains information about each of the columns in the csv, like the unit, timespan covered, citation for the data etc..
+Can an automated experiment-auditing workflow identify common data and design anomalies and communicate evidence that helps analysts assess the reliability of A/B test conclusions?
 
-## About the data
+## Repository structure
 
-Our World in Data is almost never the original producer of the data - almost all of the data we use has been compiled by others. If you want to re-use data, it is your responsibility to ensure that you adhere to the sources' license and to credit them correctly. Please note that a single time series may have more than one source - e.g. when we stich together data from different time periods by different producers or when we calculate per capita metrics using population data from a second source.
+```text
+experiment-reliability/
+├── data/
+├── notebooks/
+├── src/
+│   ├── data/
+│   ├── statistics/
+│   ├── experiments/
+│   ├── auditing/
+│   └── evaluation/
+├── tests/
+├── reports/
+├── docs/
+├── dashboard/
+├── api/
+├── requirements.txt
+├── requirements-core.txt
+└── README.md
+```
 
-### How we process data at Our World In Data
-All data and visualizations on Our World in Data rely on data sourced from one or several original data providers. Preparing this original data involves several processing steps. Depending on the data, this can include standardizing country names and world region definitions, converting units, calculating derived indicators such as per capita measures, as well as adding or adapting metadata such as the name or the description given to an indicator.
-[Read about our data pipeline](https://docs.owid.io/projects/etl/)
+## Setup
 
-## Detailed information about each time series
+Python 3.11 or newer is recommended.
 
+```powershell
+git clone https://github.com/Amulya005/experiment-reliability.git
+cd experiment-reliability
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-core.txt
+```
 
-## Global average temperature anomaly relative to 1861-1890
-The difference in average land-sea surface temperature compared to the 1861-1890 mean, in degrees Celsius.
-Last updated: November 17, 2025  
-Next update: January 2026  
-Date range: 1850–2025  
-Unit: degrees Celsius  
+Run the tests:
 
+```powershell
+python -m pytest -q
+```
 
-### How to cite this data
+Run the benchmark:
 
-#### In-line citation
-If you have limited space (e.g. in data visualizations), you can use this abbreviated in-line citation:  
-Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World in Data
+```powershell
+python -m src.experiments.run_benchmark
+```
 
-#### Full citation
-Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World in Data. “Global average temperature anomaly relative to 1861-1890” [dataset]. Met Office Hadley Centre, “HadCRUT5 HadCRUT.5.0.2.0” [original data].
-Source: Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World In Data
+Run the repeated-peeking demonstration:
 
-### What you should know about this data
-* Temperature anomalies show how many degrees Celsius temperatures have changed compared to the 1861-1890 period. This baseline period is commonly used to highlight the changes in temperature since pre-industrial times, prior to major human impacts.
-* Temperature averages and anomalies are calculated over all land and ocean surfaces.
-* The data includes separate measurements for the Northern and Southern Hemispheres, which helps researchers analyze regional differences.
-* The global temperature anomaly is the average of both hemisphere measurements.
-* This data is based on the HadCRUT4 method. This method averages temperature measurements onto a fixed grid. If no data is available for a grid cell, it remains empty and adds extra uncertainty when calculating averages like the global mean.
-* Despite different approaches, HadCRUT4 and other methods show similar global temperature trends.
+```powershell
+python -m src.experiments.run_peeking --repetitions 1000 --n-users 10000
+```
 
-### How is this data described by its producer - Met Office Hadley Centre - HadCRUT5 (2025)?
-The 1961-90 period is most often used as a baseline because it is the period recommended by the World Meteorological Organisation. In some cases other periods are used. For global average temperatures, an 1861-1890 period is sometimes used to show the warming since the "pre-industrial" period.
+See [INSTALL_GUIDE.md](INSTALL_GUIDE.md) for additional commands and output descriptions, and [docs/benchmark_methodology.md](docs/benchmark_methodology.md) for assumptions and evaluation design.
+## Hillstrom Real-Data Analysis
 
-### Source
+The Hillstrom dataset must be available at `data/raw/hillstrom.csv`.
 
-#### Met Office Hadley Centre – HadCRUT5
-Retrieved on: 2025-11-17  
-Retrieved from: https://www.metoffice.gov.uk/hadobs/hadcrut5/  
+Run the statistical analysis:
 
+```powershell
+python -m src.statistics.analyze_hillstrom
+```
 
-## Lower bound of the annual temperature anomaly (95% confidence interval)
-Last updated: November 17, 2025  
-Next update: January 2026  
-Date range: 1850–2025  
-Unit: degrees Celsius  
+## Dataset Profiling
 
+Run the dataset profiler and consistency investigation:
 
-### How to cite this data
+```powershell
+python -m src.data.profile_hillstrom
+```
 
-#### In-line citation
-If you have limited space (e.g. in data visualizations), you can use this abbreviated in-line citation:  
-Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World in Data
+## Interpreting results
 
-#### Full citation
-Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World in Data. “Lower bound of the annual temperature anomaly (95% confidence interval)” [dataset]. Met Office Hadley Centre, “HadCRUT5 HadCRUT.5.0.2.0” [original data].
-Source: Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World In Data
+The checked-in reports are reproducible outputs from the documented synthetic data-generating mechanisms. They quantify behavior under those assumptions only. Monte Carlo intervals describe simulation uncertainty; they do not establish whether the simulation mechanisms represent a real experimentation platform.
 
-### What you should know about this data
-* Temperature anomalies show how many degrees Celsius temperatures have changed compared to the 1861-1890 period. This baseline period is commonly used to highlight the changes in temperature since pre-industrial times, prior to major human impacts.
-* Temperature averages and anomalies are calculated over all land and ocean surfaces.
-* The data includes separate measurements for the Northern and Southern Hemispheres, which helps researchers analyze regional differences.
-* The global temperature anomaly is the average of both hemisphere measurements.
-* This data is based on the HadCRUT4 method. This method averages temperature measurements onto a fixed grid. If no data is available for a grid cell, it remains empty and adds extra uncertainty when calculating averages like the global mean.
-* Despite different approaches, HadCRUT4 and other methods show similar global temperature trends.
+The SRM diagnostic assumes independent Bernoulli assignment at the configured allocation probability. Experiments using fixed-size, blocked, clustered, or stratified randomization require design-matched diagnostics.
 
-### How is this data described by its producer - Met Office Hadley Centre - HadCRUT5 (2025)?
-The 1961-90 period is most often used as a baseline because it is the period recommended by the World Meteorological Organisation. In some cases other periods are used. For global average temperatures, an 1861-1890 period is sometimes used to show the warming since the "pre-industrial" period.
+The primary binary-outcome comparison is a complete-case analysis by randomized assignment. Missing outcomes are excluded from conversion rates, tests, and Newcombe confidence intervals but remain in assigned-population counts. Complete-case results are not automatically unbiased ITT estimates, particularly when missingness is related to treatment assignment or outcome. Worst-/best-case identification bounds use all randomized participants by assigning missing binary outcomes to opposing extremes. These are identification bounds, not confidence intervals or a correction for missingness; they do not establish which missing-outcome scenario is true.
 
-### Source
+## Current limitations and next research steps
 
-#### Met Office Hadley Centre – HadCRUT5
-Retrieved on: 2025-11-17  
-Retrieved from: https://www.metoffice.gov.uk/hadobs/hadcrut5/  
+- Evaluate test calibration over a broader grid of sample sizes, baseline rates, and effect sizes, including sparse outcomes.
+- Compare the current screening-based test-selection policy with randomization-based and other inferential procedures.
+- Extend beyond worst-/best-case identification bounds with parameterized missing-not-at-random and tipping-point analyses.
+- Extend randomization diagnostics for blocked, stratified, and fixed-size assignment.
+- Evaluate diagnostic thresholds on additional fault mechanisms and independent simulation scenarios.
+- Add runtime and scalability measurements before making performance claims.
 
+## Reproducibility
 
-## Upper bound of the annual temperature anomaly (95% confidence interval)
-Last updated: November 17, 2025  
-Next update: January 2026  
-Date range: 1850–2025  
-Unit: degrees Celsius  
+Simulation functions accept explicit random seeds. Tests cover core calculations, validation, controlled scenarios, diagnostics, and deterministic benchmark smoke runs. The full benchmark reports are generated by the command above.
 
+## License
 
-### How to cite this data
+License to be determined.
 
-#### In-line citation
-If you have limited space (e.g. in data visualizations), you can use this abbreviated in-line citation:  
-Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World in Data
+## Web Application (API + React UI)
 
-#### Full citation
-Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World in Data. “Upper bound of the annual temperature anomaly (95% confidence interval)” [dataset]. Met Office Hadley Centre, “HadCRUT5 HadCRUT.5.0.2.0” [original data].
-Source: Met Office Hadley Centre - HadCRUT5 (2025) – with major processing by Our World In Data
+The repository now includes an initial full-stack application around the research core:
 
-### What you should know about this data
-* Temperature anomalies show how many degrees Celsius temperatures have changed compared to the 1861-1890 period. This baseline period is commonly used to highlight the changes in temperature since pre-industrial times, prior to major human impacts.
-* Temperature averages and anomalies are calculated over all land and ocean surfaces.
-* The data includes separate measurements for the Northern and Southern Hemispheres, which helps researchers analyze regional differences.
-* The global temperature anomaly is the average of both hemisphere measurements.
-* This data is based on the HadCRUT4 method. This method averages temperature measurements onto a fixed grid. If no data is available for a grid cell, it remains empty and adds extra uncertainty when calculating averages like the global mean.
-* Despite different approaches, HadCRUT4 and other methods show similar global temperature trends.
+- FastAPI API for health checks and in-memory CSV auditing.
+- CSV schema validation, upload-size and row limits, and clear client errors.
+- React + TypeScript interface for CSV upload, audit configuration, inference results, diagnostic findings, and JSON report export.
+- No database or file persistence: uploaded CSV content is processed in memory and discarded after the request.
+- GitHub Actions test workflow for Python 3.11 and 3.12.
 
-### How is this data described by its producer - Met Office Hadley Centre - HadCRUT5 (2025)?
-The 1961-90 period is most often used as a baseline because it is the period recommended by the World Meteorological Organisation. In some cases other periods are used. For global average temperatures, an 1861-1890 period is sometimes used to show the warming since the "pre-industrial" period.
+### 1. Start the API (PowerShell, from repository root)
 
-### Source
+```powershell
+python -m pip install -r requirements-core.txt -r backend/requirements.txt
+uvicorn backend.app.main:app --reload --port 8000
+```
 
-#### Met Office Hadley Centre – HadCRUT5
-Retrieved on: 2025-11-17  
-Retrieved from: https://www.metoffice.gov.uk/hadobs/hadcrut5/  
+API health: `http://localhost:8000/api/health`
+Interactive API docs: `http://localhost:8000/docs`
 
+### 2. Start the React frontend (second terminal)
 
-    
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The UI expects the API at `http://localhost:8000`; set `VITE_API_URL` before starting Vite if the API runs elsewhere.
+
+### 3. CSV contract
+
+Required columns:
+
+- `assigned_treatment`: 0 for control, 1 for treatment.
+- `converted`: 0 or 1; blank values are treated as missing outcomes.
+
+Optional column:
+
+- `exposed_treatment`: 0 or 1; used to compare observed exposure with randomized assignment.
+
+Other columns are rejected in this first API release so the accepted analysis schema is explicit. The API defaults to a 50/50 allocation and alpha 0.05. Both can be changed in the UI/API request.
+
+### 4. Run API and core tests
+
+```powershell
+python -m pytest -q
+```
+
+### 5. Docker Compose
+
+From the repository root, if Docker Desktop is installed:
+
+```powershell
+docker compose up --build
+```
+
+Frontend: `http://localhost:8080`
+API docs: `http://localhost:8000/docs`
+
+### Product limitations (initial MVP)
+
+- No accounts, authentication, saved experiment history, database, or multi-user isolation.
+- CSVs are limited to 10 MB and 250,000 rows by default; configure through environment variables.
+- No cloud deployment is configured. Deploy only after adding authentication, rate limiting, HTTPS, operational logging, and a privacy/data-retention review.
+- The current diagnostics are screening rules, not proof of validity. SRM currently assumes independent Bernoulli assignment; blocked, clustered, or fixed-size designs need design-matched methods.
+- The API does not store uploaded data. Reverse proxies and hosting platforms may still maintain request metadata/logs; production privacy claims require infrastructure review.
