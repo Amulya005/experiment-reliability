@@ -1,0 +1,12 @@
+{
+  "true_positive": 1000,
+  "false_positive": 22,
+  "false_negative": 0,
+  "true_negative": 478,
+  "precision": 0.9784735812133072,
+  "recall": 1.0,
+  "f1": 0.9891196834817012,
+  "false_alarm_rate_on_clean": 0.044,
+  "miss_rate_on_faulted": 0.0,
+  "target_definition": "Detection of an injected data/design anomaly, not proof that an experiment is invalid."
+}
