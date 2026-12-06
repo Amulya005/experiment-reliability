@@ -130,3 +130,40 @@ def test_diagnostics_reject_invalid_configuration(kwargs):
 
     with pytest.raises(ValueError):
         run_diagnostics(data, **kwargs)
+
+def test_audit_reports_incomplete_when_exposure_data_is_missing():
+    data = pd.DataFrame({
+        "assigned_treatment": [0] * 100 + [1] * 100,
+        "converted": [0] * 90 + [1] * 10 + [0] * 85 + [1] * 15,
+    })
+
+    audit = audit_experiment(
+        data,
+        expected_allocation_ratio=0.50,
+    )
+
+    exposure_finding = next(
+        item for item in audit["findings"]
+        if item["id"] == "ASSIGNMENT_EXPOSURE_MISMATCH"
+    )
+
+    assert exposure_finding["status"] == "not_run"
+    assert exposure_finding["detected"] is False
+    assert audit["not_run_finding_count"] == 1
+    assert audit["overall_status"] == "incomplete_checks"
+
+
+def test_audit_reports_no_major_issues_when_all_checks_run():
+    data = pd.DataFrame({
+        "assigned_treatment": [0] * 100 + [1] * 100,
+        "exposed_treatment": [0] * 100 + [1] * 100,
+        "converted": [0] * 90 + [1] * 10 + [0] * 85 + [1] * 15,
+    })
+
+    audit = audit_experiment(
+        data,
+        expected_allocation_ratio=0.50,
+    )
+
+    assert audit["not_run_finding_count"] == 0
+    assert audit["overall_status"] == "no_major_issues_detected"

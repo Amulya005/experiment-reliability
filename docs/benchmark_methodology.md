@@ -63,3 +63,6 @@ The separate peeking simulation checks ordinary fixed-sample p-values at 25%, 50
 ## Limitations
 
 The simulated mechanisms are controlled examples, not an exhaustive model of real experimentation systems. Specified probabilities and thresholds are assumptions. A real deployment should tailor diagnostics to its randomization design, investigate data lineage, pre-register the analysis, and evaluate missing-data sensitivity. The benchmark does not establish commercial impact or prove that an integrated audit reduces all forms of decision error.
+## Audit Status Interpretation
+
+**Audit status interpretation:** `review_required` indicates that at least one configured diagnostic threshold was crossed. `incomplete_checks` indicates that one or more diagnostics could not be performed because required data were unavailable. `no_major_issues_detected` means all configured checks ran without crossing their thresholds. None of these statuses proves that an experiment is valid or invalid.

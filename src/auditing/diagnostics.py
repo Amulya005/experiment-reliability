@@ -15,10 +15,18 @@ def _finding(
     potential_impact: str,
     recommendation: str,
     p_value: float | None = None,
+    not_run: bool = False,
 ) -> dict:
+    status = (
+        "not_run"
+        if not_run
+        else ("detected" if detected else "not_detected")
+    )
+
     return {
         "id": finding_id,
         "detected": bool(detected),
+        "status": status,
         "severity": severity,
         "evidence": evidence,
         "explanation": explanation,
@@ -129,6 +137,7 @@ def run_diagnostics(
                 "Exposure consistency cannot be evaluated without exposure records.",
                 "Absence of exposure data limits interpretation of treatment delivery.",
                 "Capture exposure events where feasible; do not infer exposure from assignment.",
+                not_run=True,
             )
         )
 
