@@ -90,7 +90,7 @@ def test_degenerate_cases_use_fisher_exact():
 
     result = validate_experiment(data)
 
-    assert result["test_method"] == "fisher_exact_degenerate"
+    assert result["test_method"] == "fisher_exact_sparse"
     assert result["z_statistic"] is None
     assert np.isfinite(result["p_value"])
 
@@ -173,3 +173,57 @@ def test_validation_handles_small_sample():
     assert result["observed_effect"] == pytest.approx(0.35)
     assert np.isfinite(result["p_value"])
     assert 0 <= result["p_value"] <= 1
+def test_sparse_non_degenerate_table_uses_fisher_exact():
+    data = pd.DataFrame({
+        "assigned_treatment": [0] * 100 + [1] * 100,
+        "converted": [0] * 99 + [1] + [0] * 98 + [1] * 2,
+    })
+
+    result = validate_experiment(data)
+
+    assert result["test_method"] == "fisher_exact_sparse"
+    assert result["sparse_table"] is True
+    assert result["z_statistic"] is None
+    assert np.isfinite(result["p_value"])
+
+
+def test_expected_cell_counts_exactly_five_use_z_test():
+    data = pd.DataFrame({
+        "assigned_treatment": [0] * 100 + [1] * 100,
+        "converted": [0] * 95 + [1] * 5 + [0] * 95 + [1] * 5,
+    })
+
+    result = validate_experiment(data)
+
+    assert result["test_method"] == "two_proportion_z"
+    assert result["sparse_table"] is False
+    assert result["expected_cell_counts"][0][0] == pytest.approx(5.0)
+    assert result["expected_cell_counts"][1][0] == pytest.approx(5.0)
+    assert result["z_statistic"] == pytest.approx(0.0)
+
+
+def test_ordinary_table_uses_two_proportion_z_test():
+    result = validate_experiment(sample_data())
+
+    assert result["test_method"] == "two_proportion_z"
+    assert result["sparse_table"] is False
+    assert result["z_statistic"] is not None
+    assert np.isfinite(result["p_value"])
+
+
+def test_expected_cell_counts_are_returned():
+    result = validate_experiment(sample_data())
+
+    expected = result["expected_cell_counts"]
+
+    assert len(expected) == 2
+    assert len(expected[0]) == 2
+    assert len(expected[1]) == 2
+    assert all(value >= 5 for row in expected for value in row)
+@pytest.mark.parametrize(
+    "alpha",
+    [float("nan"), float("inf"), float("-inf")],
+)
+def test_validate_experiment_rejects_non_finite_alpha(alpha):
+    with pytest.raises(ValueError, match="alpha must be finite"):
+        validate_experiment(sample_data(), alpha=alpha)

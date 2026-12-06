@@ -1,3 +1,4 @@
+
 """Transparent, rule-based diagnostics for common experiment-data problems."""
 from __future__ import annotations
 
@@ -34,27 +35,57 @@ def run_diagnostics(
     exposure_mismatch_threshold: float = 0.01,
     missingness_difference_threshold: float = 0.01,
 ) -> list[dict]:
-    """Run SRM, assignment/exposure, and differential missingness checks.
+    """Run SRM, assignment/exposure, and differential-missingness checks.
 
-    Diagnostic thresholds are screening rules, not proof of a causal failure.
-    The SRM p-value assumes independent Bernoulli assignment at the specified
-    expected allocation probability. If the experiment used fixed-size/block
-    randomization, replace this test with a design-matched allocation check.
+    SRM inference assumes independent Bernoulli assignment at the configured
+    allocation probability. Fixed-size or blocked designs need a design-
+    matched allocation check. Thresholds are screening rules, not proof.
     """
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data must be a pandas DataFrame.")
+    if data.empty:
+        raise ValueError("data must contain at least one row.")
+
+    required = {"assigned_treatment", "converted"}
+    missing = required - set(data.columns)
+    if missing:
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
+
     if not 0 < expected_allocation_ratio < 1:
         raise ValueError("expected_allocation_ratio must be between 0 and 1.")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be between 0 and 1 (exclusive).")
-    if exposure_mismatch_threshold < 0 or missingness_difference_threshold < 0:
-        raise ValueError("Diagnostic rate thresholds cannot be negative.")
-    if "assigned_treatment" not in data or data["assigned_treatment"].isna().any():
-        raise ValueError("A valid assigned_treatment column is required.")
+
+    for name, value in (
+        ("exposure_mismatch_threshold", exposure_mismatch_threshold),
+        ("missingness_difference_threshold", missingness_difference_threshold),
+    ):
+        if not 0 <= value <= 1:
+            raise ValueError(f"{name} must be between 0 and 1.")
+
+    assignment = data["assigned_treatment"]
+    if assignment.isna().any() or not set(assignment.unique()).issubset({0, 1}):
+        raise ValueError("assigned_treatment must contain only non-missing 0/1 values.")
+
+    outcome = data["converted"]
+    if not set(outcome.dropna().unique()).issubset({0, 1}):
+        raise ValueError("Non-missing converted values must be binary 0/1.")
+
+    if not (assignment == 0).any() or not (assignment == 1).any():
+        raise ValueError("Both assigned control and treatment groups must be non-empty.")
 
     n = len(data)
-    treatment_n = int((data["assigned_treatment"] == 1).sum())
+    treatment_n = int((assignment == 1).sum())
     observed_ratio = treatment_n / n
-    srm_p = binomtest(treatment_n, n=n, p=expected_allocation_ratio, alternative="two-sided").pvalue
+
+    srm_p = binomtest(
+        treatment_n,
+        n=n,
+        p=expected_allocation_ratio,
+        alternative="two-sided",
+    ).pvalue
     srm_detected = bool(srm_p < alpha)
+
     findings = [
         _finding(
             "SRM",
@@ -69,52 +100,77 @@ def run_diagnostics(
     ]
 
     if "exposed_treatment" in data:
-        if data["exposed_treatment"].isna().any() or not set(data["exposed_treatment"].unique()).issubset({0, 1}):
+        exposure = data["exposed_treatment"]
+        if exposure.isna().any() or not set(exposure.unique()).issubset({0, 1}):
             raise ValueError("exposed_treatment must contain only non-missing 0/1 values.")
-        mismatch_n = int((data["assigned_treatment"] != data["exposed_treatment"]).sum())
-        mismatch_rate = mismatch_n / n if n else 0.0
-        mismatch_detected = mismatch_rate > exposure_mismatch_threshold
-        findings.append(_finding(
-            "ASSIGNMENT_EXPOSURE_MISMATCH",
-            mismatch_detected,
-            "high" if mismatch_detected else "info",
-            f"{mismatch_n}/{n} users ({mismatch_rate:.4%}) have exposure different from assignment; screening threshold {exposure_mismatch_threshold:.4%}.",
-            "Treatment exposure does not consistently match randomized assignment.",
-            "The intention-to-treat effect remains defined by assignment, but noncompliance or logging errors can dilute or complicate interpretation.",
-            "Keep assignment as the primary analysis grouping; investigate exposure instrumentation and report the mismatch rate.",
-        ))
-    else:
-        findings.append(_finding(
-            "ASSIGNMENT_EXPOSURE_MISMATCH", False, "info",
-            "No exposed_treatment column was supplied; this diagnostic was not run.",
-            "Exposure consistency cannot be evaluated without exposure records.",
-            "Absence of exposure data limits interpretation of treatment delivery.",
-            "Capture exposure events where feasible; do not infer exposure from assignment.",
-        ))
 
-    outcome = data["converted"]
+        mismatch_n = int((assignment != exposure).sum())
+        mismatch_rate = mismatch_n / n
+        mismatch_detected = mismatch_rate > exposure_mismatch_threshold
+
+        findings.append(
+            _finding(
+                "ASSIGNMENT_EXPOSURE_MISMATCH",
+                mismatch_detected,
+                "high" if mismatch_detected else "info",
+                f"{mismatch_n}/{n} users ({mismatch_rate:.4%}) have exposure different from assignment; screening threshold {exposure_mismatch_threshold:.4%}.",
+                "Treatment exposure does not consistently match randomized assignment.",
+                "The intention-to-treat effect remains defined by assignment, but noncompliance or logging errors can dilute or complicate interpretation.",
+                "Keep assignment as the primary analysis grouping; investigate exposure instrumentation and report the mismatch rate.",
+            )
+        )
+    else:
+        findings.append(
+            _finding(
+                "ASSIGNMENT_EXPOSURE_MISMATCH",
+                False,
+                "info",
+                "No exposed_treatment column was supplied; this diagnostic was not run.",
+                "Exposure consistency cannot be evaluated without exposure records.",
+                "Absence of exposure data limits interpretation of treatment delivery.",
+                "Capture exposure events where feasible; do not infer exposure from assignment.",
+            )
+        )
+
     rows = []
     for arm in (0, 1):
-        arm_outcome = outcome.loc[data["assigned_treatment"] == arm]
+        arm_outcome = outcome.loc[assignment == arm]
         missing_n = int(arm_outcome.isna().sum())
         observed_n = int(arm_outcome.notna().sum())
         rows.append((missing_n, observed_n))
-    table = [[rows[0][0], rows[0][1]], [rows[1][0], rows[1][1]]]
-    if sum(sum(row) for row in table) > 0:
-        missing_p = fisher_exact(table, alternative="two-sided").pvalue
-    else:
-        missing_p = 1.0
-    missing_rates = [rows[0][0] / sum(rows[0]), rows[1][0] / sum(rows[1])]
+
+    table = [
+        [rows[0][0], rows[0][1]],
+        [rows[1][0], rows[1][1]],
+    ]
+    missing_p = fisher_exact(table, alternative="two-sided").pvalue
+
+    missing_rates = [
+        rows[0][0] / sum(rows[0]),
+        rows[1][0] / sum(rows[1]),
+    ]
     missing_difference = abs(missing_rates[1] - missing_rates[0])
-    missing_detected = bool(missing_p < alpha and missing_difference >= missingness_difference_threshold)
-    findings.append(_finding(
-        "DIFFERENTIAL_MISSING_OUTCOMES",
-        missing_detected,
-        "high" if missing_detected else ("moderate" if missing_difference >= missingness_difference_threshold else "info"),
-        f"Control missing rate {missing_rates[0]:.4%}; treatment missing rate {missing_rates[1]:.4%}; absolute difference {missing_difference:.4%}; Fisher exact p={missing_p:.6g}.",
-        "Outcome observability differs between randomized arms when the difference meets both the statistical and rate thresholds.",
-        "Complete-case conversion rates may be biased if missingness depends on treatment or the unobserved outcome; precision may also be reduced.",
-        "Investigate outcome collection by arm, quantify missingness, and use sensitivity analyses or justified missing-data methods before making a decision.",
-        missing_p,
-    ))
+
+    missing_detected = bool(
+        missing_p < alpha
+        and missing_difference >= missingness_difference_threshold
+    )
+
+    findings.append(
+        _finding(
+            "DIFFERENTIAL_MISSING_OUTCOMES",
+            missing_detected,
+            "high" if missing_detected else (
+                "moderate"
+                if missing_difference >= missingness_difference_threshold
+                else "info"
+            ),
+            f"Control missing rate {missing_rates[0]:.4%}; treatment missing rate {missing_rates[1]:.4%}; absolute difference {missing_difference:.4%}; Fisher exact p={missing_p:.6g}.",
+            "Outcome observability differs between randomized arms when the difference meets both the statistical and rate thresholds.",
+            "Complete-case conversion rates may be biased if missingness depends on treatment or the unobserved outcome; precision may also be reduced.",
+            "Investigate outcome collection by arm, quantify missingness, and use sensitivity analyses or justified missing-data methods before making a decision.",
+            missing_p,
+        )
+    )
+
     return findings
