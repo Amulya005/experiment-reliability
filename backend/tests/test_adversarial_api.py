@@ -160,3 +160,17 @@ def test_report_contains_aggregates_not_row_level_records():
     assert "privacy" in payload
     assert "user_id" not in payload
     assert "records" not in payload
+
+
+def test_api_returns_missing_outcome_bounds_and_assigned_counts():
+    frame = balanced_frame(100)
+    frame.loc[100:119, "converted"] = float("nan")
+    response = upload_csv(frame.to_csv(index=False))
+    assert response.status_code == 200, response.text
+    inference = response.json()["inference"]
+    assert inference["control_assigned_n"] == 100
+    assert inference["treatment_assigned_n"] == 100
+    assert inference["treatment_missing_n"] == 20
+    assert inference["estimate_label"] == "Complete-case effect"
+    assert inference["missing_outcome_bounds"]["lower"] <= inference["complete_case_effect"]
+    assert inference["missing_outcome_bounds"]["upper"] >= inference["complete_case_effect"]

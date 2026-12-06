@@ -22,8 +22,8 @@ app = FastAPI(
     title="Experiment Reliability API",
     version=APP_VERSION,
     description=(
-        "Upload a randomized experiment CSV and receive an intention-to-treat "
-        "analysis with transparent data-quality diagnostics. Uploaded data are "
+        "Upload a randomized experiment CSV and receive complete-case inference, "
+        "missing-outcome identification bounds, and transparent data-quality diagnostics. Uploaded data are "
         "processed in memory and are not persisted by this API."
     ),
 )

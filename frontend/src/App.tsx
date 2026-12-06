@@ -87,12 +87,17 @@ export default function App() {
         <div className="result-heading"><div><div className="eyebrow">02 · AUDIT RESULTS</div><h2>{report.file_name}</h2><p>{report.rows_received.toLocaleString()} rows analyzed · {report.missing_outcomes.toLocaleString()} missing outcomes</p></div><button className="secondary" onClick={downloadReport}><ArrowDownToLine size={16}/> Export JSON</button></div>
         <div className={`status-banner ${report.overall_status}`}><div className="status-symbol">{report.overall_status === 'no_major_issues_detected' ? <CheckCircle2/> : <CircleAlert/>}</div><div><strong>{statusLabel(report.overall_status)}</strong><p>{report.interpretation}</p></div></div>
         <div className="metric-grid">
-          <Metric label="Observed ITT effect" value={pp(report.inference.observed_effect)} sub={`95% CI ${pp(report.inference.ci_low)} to ${pp(report.inference.ci_high)}`}/>
+          <Metric label="Complete-case effect" value={pp(report.inference.complete_case_effect)} sub={`${((1 - report.inference.alpha) * 100).toFixed(0)}% CI ${pp(report.inference.ci_low)} to ${pp(report.inference.ci_high)} · observed outcomes only`}/>
           <Metric label="P-value" value={report.inference.p_value.toPrecision(3)} sub={`α = ${report.inference.alpha.toFixed(2)} · ${report.inference.significant ? 'Statistically significant' : 'Not statistically significant'}`}/>
           <Metric label="Control conversion" value={pct(report.inference.control_rate)} sub={`${report.inference.control_conversions} / ${report.inference.control_n} observed`}/>
           <Metric label="Treatment conversion" value={pct(report.inference.treatment_rate)} sub={`${report.inference.treatment_conversions} / ${report.inference.treatment_n} observed`}/>
         </div>
-        <div className="method-note"><b>Inference method:</b> {report.inference.test_method.replaceAll('_', ' ')} · Two-sided test · Assignment-based intention-to-treat estimate.</div>
+        <div className="metric-grid">
+          <Metric label="Missing-outcome effect bounds" value={`${pp(report.inference.missing_outcome_bounds.lower)} to ${pp(report.inference.missing_outcome_bounds.upper)}`} sub="Worst-/best-case identification bounds; not a confidence interval"/>
+          <Metric label="Control randomized" value={report.inference.control_assigned_n.toLocaleString()} sub={`${report.inference.control_n.toLocaleString()} observed · ${report.inference.control_missing_n.toLocaleString()} missing`}/>
+          <Metric label="Treatment randomized" value={report.inference.treatment_assigned_n.toLocaleString()} sub={`${report.inference.treatment_n.toLocaleString()} observed · ${report.inference.treatment_missing_n.toLocaleString()} missing`}/>
+        </div>
+        <div className="method-note"><b>Inference method:</b> {report.inference.test_method.replaceAll('_', ' ')} · Two-sided test. The estimate, test, and Newcombe confidence interval use observed outcomes only, grouped by randomized assignment. Missing-outcome bounds use all randomized participants and extreme assumptions about missing binary outcomes; they are not confidence limits.</div>
         <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
         <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
         <div className="caveat"><b>Interpretation boundary</b><p>{report.decision_guidance} An audit status does not prove an experiment valid or invalid. Diagnostics are screening signals and should be interpreted in the context of the randomization design and data collection process.</p></div>
