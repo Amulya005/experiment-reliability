@@ -28,6 +28,9 @@ def test_audit_csv_returns_inference_and_diagnostics():
     payload = response.json()
     assert payload["rows_received"] == 200
     assert payload["inference"]["observed_effect"] == pytest.approx(0.05)
+    assert payload["inference"]["estimate_type"] == "complete_case_by_assignment"
+    assert payload["inference"]["missing_outcome_bounds"]["lower"] == pytest.approx(0.05)
+    assert payload["inference"]["missing_outcome_bounds"]["upper"] == pytest.approx(0.05)
     assert payload["overall_status"] in {
         "review_required", "incomplete_checks", "no_major_issues_detected"
     }

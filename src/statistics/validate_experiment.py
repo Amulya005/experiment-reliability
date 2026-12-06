@@ -1,5 +1,5 @@
 
-"""Intention-to-treat analysis for a binary conversion outcome."""
+"""Complete-case inference and missing-outcome bounds for binary outcomes."""
 from __future__ import annotations
 
 import numpy as np
@@ -12,10 +12,14 @@ from statsmodels.stats.proportion import (
 
 
 def validate_experiment(data: pd.DataFrame, alpha: float = 0.05) -> dict:
-    """Estimate the ITT risk difference and test it using a documented policy.
+    """Estimate the complete-case risk difference and test it using a documented policy.
 
-    Assignment, not exposure, defines the primary ITT groups. Missing outcomes
-    are excluded from complete-case rates and reported separately.
+    Assignment, not exposure, defines the analysis groups. Participants with
+    missing outcomes remain in assigned-population counts but are excluded from
+    complete-case rates, tests, and the Newcombe confidence interval. The
+    complete-case estimate is not automatically an unbiased ITT estimate.
+    Identification bounds use all randomized participants and extreme
+    assumptions for missing binary outcomes.
 
     Use Fisher's exact test if any expected cell count in the 2x2 table is
     below 5; otherwise use the two-sided pooled two-proportion z-test.
@@ -109,7 +113,20 @@ def validate_experiment(data: pd.DataFrame, alpha: float = 0.05) -> dict:
     control_total = len(control_all)
     treatment_total = len(treatment_all)
 
+    # Worst-/best-case identification bounds for the treatment-minus-control
+    # risk difference. These are not confidence limits.
+    lower_bound = (
+        treatment_conversions / treatment_total
+        - (control_conversions + control_missing) / control_total
+    )
+    upper_bound = (
+        (treatment_conversions + treatment_missing) / treatment_total
+        - control_conversions / control_total
+    )
+
     return {
+        "estimate_type": "complete_case_by_assignment",
+        "estimate_label": "Complete-case effect",
         "control_n": control_n,
         "treatment_n": treatment_n,
         "control_assigned_n": control_total,
@@ -119,6 +136,15 @@ def validate_experiment(data: pd.DataFrame, alpha: float = 0.05) -> dict:
         "control_rate": float(control_rate),
         "treatment_rate": float(treatment_rate),
         "observed_effect": float(observed_effect),
+        "complete_case_effect": float(observed_effect),
+        "missing_outcome_bounds": {
+            "lower": float(lower_bound),
+            "upper": float(upper_bound),
+            "interpretation": (
+                "Worst-/best-case identification bounds for the treatment-minus-control "
+                "risk difference. These are not confidence intervals."
+            ),
+        },
         "ci_low": float(ci_low),
         "ci_high": float(ci_high),
         "confidence_interval": (float(ci_low), float(ci_high)),

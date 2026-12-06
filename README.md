@@ -7,9 +7,10 @@ A Python research project for evaluating A/B test inference and auditing common 
 
 The repository currently includes:
 
-- Intention-to-treat (ITT) analysis of binary conversion outcomes using assignment as the analysis group.
+- Assignment-based complete-case analysis of binary conversion outcomes. Conversion rates, tests, and Newcombe confidence intervals use observed outcomes only.
 - Two-sided two-proportion testing for adequately populated 2x2 tables and Fisher's exact testing when any expected cell count is below five.
 - Newcombe confidence intervals for the absolute conversion-rate difference.
+- Worst-case and best-case identification bounds for the treatment-minus-control risk difference using all randomized participants. These are not confidence intervals.
 - Diagnostics for sample-ratio mismatch (SRM), assignment/exposure mismatch, and differential outcome missingness.
 - Controlled clean, SRM, exposure-leakage, differential-missingness, and compound simulation scenarios.
 - Evaluation of Type I error, directional power, bias, RMSE, confidence-interval coverage, and diagnostic detection metrics.
@@ -83,25 +84,29 @@ Run the statistical analysis:
 
 ```powershell
 python -m src.statistics.analyze_hillstrom
+```
+
 ## Dataset Profiling
 
 Run the dataset profiler and consistency investigation:
 
 ```powershell
 python -m src.data.profile_hillstrom
+```
+
 ## Interpreting results
 
 The checked-in reports are reproducible outputs from the documented synthetic data-generating mechanisms. They quantify behavior under those assumptions only. Monte Carlo intervals describe simulation uncertainty; they do not establish whether the simulation mechanisms represent a real experimentation platform.
 
 The SRM diagnostic assumes independent Bernoulli assignment at the configured allocation probability. Experiments using fixed-size, blocked, clustered, or stratified randomization require design-matched diagnostics.
 
-The primary analysis excludes missing outcomes from complete-case conversion rates and reports missingness separately. Complete-case estimates can be biased when missingness depends on treatment or outcome; the current implementation flags this risk but does not correct it.
+The primary binary-outcome comparison is a complete-case analysis by randomized assignment. Missing outcomes are excluded from conversion rates, tests, and Newcombe confidence intervals but remain in assigned-population counts. Complete-case results are not automatically unbiased ITT estimates, particularly when missingness is related to treatment assignment or outcome. Worst-/best-case identification bounds use all randomized participants by assigning missing binary outcomes to opposing extremes. These are identification bounds, not confidence intervals or a correction for missingness; they do not establish which missing-outcome scenario is true.
 
 ## Current limitations and next research steps
 
 - Evaluate test calibration over a broader grid of sample sizes, baseline rates, and effect sizes, including sparse outcomes.
 - Compare the current screening-based test-selection policy with randomization-based and other inferential procedures.
-- Add sensitivity analyses for missing-not-at-random outcomes.
+- Extend beyond worst-/best-case identification bounds with parameterized missing-not-at-random and tipping-point analyses.
 - Extend randomization diagnostics for blocked, stratified, and fixed-size assignment.
 - Evaluate diagnostic thresholds on additional fault mechanisms and independent simulation scenarios.
 - Add runtime and scalability measurements before making performance claims.

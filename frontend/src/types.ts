@@ -30,7 +30,15 @@ export type AuditReport = {
     treatment_conversions: number;
     control_rate: number;
     treatment_rate: number;
+    estimate_type: string;
+    estimate_label: string;
     observed_effect: number;
+    complete_case_effect: number;
+    missing_outcome_bounds: {
+      lower: number;
+      upper: number;
+      interpretation: string;
+    };
     ci_low: number;
     ci_high: number;
     p_value: number;
