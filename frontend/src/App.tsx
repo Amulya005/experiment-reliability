@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, CheckCircle2, CircleAlert, FileSpreadsheet, FlaskConical, ShieldCheck, UploadCloud, X } from 'lucide-react';
 import type { AuditReport, Finding } from './types';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:8000');
 const pct = (value: number) => `${(value * 100).toFixed(2)}%`;
 const pp = (value: number) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2)} pp`;
 
