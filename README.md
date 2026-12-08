@@ -186,3 +186,14 @@ API docs: `http://localhost:8000/docs`
 - No cloud deployment is configured. Deploy only after adding authentication, rate limiting, HTTPS, operational logging, and a privacy/data-retention review.
 - The current diagnostics are screening rules, not proof of validity. SRM currently assumes independent Bernoulli assignment; blocked, clustered, or fixed-size designs need design-matched methods.
 - The API does not store uploaded data. Reverse proxies and hosting platforms may still maintain request metadata/logs; production privacy claims require infrastructure review.
+
+## Hillstrom Real-Data Validation (Reproducible Extension)
+
+Run a full real-data validation of the checked-in Hillstrom randomized email experiment. The workflow profiles source quality, compares both campaign arms with an independent inferential baseline, reports exact-duplicate sensitivity without automatically deleting records, and runs a clearly labeled outcome-dependent missingness stress test on a copy.
+
+```powershell
+python -m src.evaluation.hillstrom_validation --data data/raw/hillstrom.csv --output-dir reports/generated
+python -m pytest -q tests/test_hillstrom_validation.py
+```
+
+See [docs/hillstrom_validation_protocol.md](docs/hillstrom_validation_protocol.md). Generated JSON and Markdown reports are written under `reports/generated/` and are not committed by default. The raw source has no native missing outcomes in the current profile; MNAR masking is injected only for controlled software validation, with original outcomes retained as ground truth.
