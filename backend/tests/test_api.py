@@ -12,6 +12,18 @@ def test_health_endpoint():
     assert response.json()["status"] == "ok"
 
 
+def _sensitivity_csv() -> str:
+    return (
+        "assigned_treatment,exposed_treatment,converted\n"
+        + "0,0,1\n" * 8
+        + "0,0,0\n" * 72
+        + "0,0,\n" * 20
+        + "1,1,1\n" * 12
+        + "1,1,0\n" * 68
+        + "1,1,\n" * 20
+    )
+
+
 def test_audit_csv_returns_inference_and_diagnostics():
     csv = (
         "assigned_treatment,exposed_treatment,converted\n"
@@ -36,6 +48,43 @@ def test_audit_csv_returns_inference_and_diagnostics():
     }
     assert len(payload["findings"]) == 3
     assert "does not persist" in payload["privacy"]
+    assert "sensitivity_analysis" not in payload
+
+
+def test_audit_can_include_mnar_scenario_tipping_point_and_grid():
+    response = client.post(
+        "/api/audit?control_missing_conversion_rate=0.25&treatment_missing_conversion_rate=0.5",
+        files={"file": ("sensitivity.csv", _sensitivity_csv(), "text/csv")},
+    )
+
+    assert response.status_code == 200, response.text
+    sensitivity = response.json()["sensitivity_analysis"]
+    assert sensitivity["assumption_scenario"]["risk_difference"] == pytest.approx(0.09)
+    assert sensitivity["assumption_scenario"]["assumptions"] == {
+        "control_missing_conversion_rate": 0.25,
+        "treatment_missing_conversion_rate": 0.5,
+    }
+    assert sensitivity["tipping_point"]["status"] == "tipping_point_exists"
+    assert sensitivity["tipping_point"]["treatment_missing_conversion_rate_at_zero_effect"] == pytest.approx(0.05)
+    assert sensitivity["grid"]["scenario_count"] == 121
+    assert len(sensitivity["grid"]["scenarios"]) == 121
+
+
+def test_sensitivity_requires_both_arm_assumptions():
+    response = client.post(
+        "/api/audit?control_missing_conversion_rate=0.25",
+        files={"file": ("sensitivity.csv", _sensitivity_csv(), "text/csv")},
+    )
+    assert response.status_code == 422
+    assert "Provide both" in response.json()["detail"]
+
+
+def test_sensitivity_rejects_out_of_range_assumptions():
+    response = client.post(
+        "/api/audit?control_missing_conversion_rate=0.25&treatment_missing_conversion_rate=1.2",
+        files={"file": ("sensitivity.csv", _sensitivity_csv(), "text/csv")},
+    )
+    assert response.status_code == 422
 
 
 def test_audit_rejects_missing_required_column():

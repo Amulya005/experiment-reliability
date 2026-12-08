@@ -12,8 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from src.auditing.audit import audit_experiment
+from src.statistics.missingness_sensitivity import (
+    build_sensitivity_grid,
+    find_treatment_tipping_point,
+    run_mnar_sensitivity,
+)
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 MAX_ROWS = int(os.getenv("MAX_CSV_ROWS", "250000"))
 ALLOWED_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment"}
@@ -23,7 +28,8 @@ app = FastAPI(
     version=APP_VERSION,
     description=(
         "Upload a randomized experiment CSV and receive complete-case inference, "
-        "missing-outcome identification bounds, and transparent data-quality diagnostics. Uploaded data are "
+        "missing-outcome identification bounds, transparent data-quality diagnostics, "
+        "and optional pattern-mixture sensitivity analysis. Uploaded data are "
         "processed in memory and are not persisted by this API."
     ),
 )
@@ -118,11 +124,38 @@ async def audit_csv(
     file: UploadFile = File(...),
     expected_allocation_ratio: float = Query(0.5, gt=0, lt=1),
     alpha: float = Query(0.05, gt=0, lt=1),
+    control_missing_conversion_rate: float | None = Query(default=None, ge=0, le=1),
+    treatment_missing_conversion_rate: float | None = Query(default=None, ge=0, le=1),
 ) -> JSONResponse:
     if not math.isfinite(alpha) or not 0 < alpha < 1:
         raise HTTPException(status_code=422, detail="alpha must be finite and between 0 and 1 (exclusive).")
     if not math.isfinite(expected_allocation_ratio) or not 0 < expected_allocation_ratio < 1:
         raise HTTPException(status_code=422, detail="expected_allocation_ratio must be finite and between 0 and 1 (exclusive).")
+
+    sensitivity_requested = (
+        control_missing_conversion_rate is not None
+        or treatment_missing_conversion_rate is not None
+    )
+    if sensitivity_requested and (
+        control_missing_conversion_rate is None
+        or treatment_missing_conversion_rate is None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Provide both control_missing_conversion_rate and "
+                "treatment_missing_conversion_rate to run sensitivity analysis."
+            ),
+        )
+    for name, value in (
+        ("control_missing_conversion_rate", control_missing_conversion_rate),
+        ("treatment_missing_conversion_rate", treatment_missing_conversion_rate),
+    ):
+        if value is not None and (not math.isfinite(value) or not 0 <= value <= 1):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{name} must be finite and between 0 and 1 (inclusive).",
+            )
 
     filename = Path(file.filename or "upload.csv").name
     if Path(filename).suffix.lower() != ".csv":
@@ -148,6 +181,23 @@ async def audit_csv(
             expected_allocation_ratio=expected_allocation_ratio,
             alpha=alpha,
         )
+        if sensitivity_requested:
+            # Explicit user-supplied assumptions are required; the API never
+            # silently imputes missing binary outcomes or chooses defaults.
+            assert control_missing_conversion_rate is not None
+            assert treatment_missing_conversion_rate is not None
+            report["sensitivity_analysis"] = {
+                "assumption_scenario": run_mnar_sensitivity(
+                    frame,
+                    control_missing_conversion_rate=control_missing_conversion_rate,
+                    treatment_missing_conversion_rate=treatment_missing_conversion_rate,
+                ),
+                "tipping_point": find_treatment_tipping_point(
+                    frame,
+                    control_missing_conversion_rate=control_missing_conversion_rate,
+                ),
+                "grid": build_sensitivity_grid(frame),
+            }
     except (ValueError, TypeError, ZeroDivisionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

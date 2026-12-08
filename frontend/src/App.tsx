@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowDownToLine, CheckCircle2, CircleAlert, FileSpreadsheet, FlaskConical, ShieldCheck, UploadCloud, X } from 'lucide-react';
-import type { AuditReport, Finding } from './types';
+import {
+  Activity,
+  ArrowDownToLine,
+  CheckCircle2,
+  CircleAlert,
+  FileSpreadsheet,
+  FlaskConical,
+  ShieldCheck,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import type { AuditReport, Finding, SensitivityAnalysis } from './types';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:8000');
 const pct = (value: number) => `${(value * 100).toFixed(2)}%`;
@@ -22,11 +32,97 @@ function FindingCard({ finding }: { finding: Finding }) {
   </article>;
 }
 
+function SensitivityHeatmap({ analysis }: { analysis: SensitivityAnalysis }) {
+  const rates = Array.from(new Set(analysis.grid.scenarios.map(
+    item => item.control_missing_conversion_rate,
+  ))).sort((a, b) => a - b);
+  const lookup = new Map(
+    analysis.grid.scenarios.map(item => [
+      `${item.control_missing_conversion_rate.toFixed(4)}:${item.treatment_missing_conversion_rate.toFixed(4)}`,
+      item.risk_difference,
+    ]),
+  );
+
+  return <div className="heatmap-scroll">
+    <table className="sensitivity-grid" aria-label="Treatment effect under missing-outcome assumptions">
+      <thead>
+        <tr>
+          <th scope="col">Control ↓ / Treatment →</th>
+          {rates.map(rate => <th scope="col" key={rate}>{Math.round(rate * 100)}%</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {rates.map(controlRate => <tr key={controlRate}>
+          <th scope="row">{Math.round(controlRate * 100)}%</th>
+          {rates.map(treatmentRate => {
+            const effect = lookup.get(`${controlRate.toFixed(4)}:${treatmentRate.toFixed(4)}`) ?? 0;
+            const tone = effect > 1e-10 ? 'positive' : effect < -1e-10 ? 'negative' : 'neutral';
+            return <td className={`heat-cell ${tone}`} key={treatmentRate} title={`Control missing conversion: ${pct(controlRate)}; treatment missing conversion: ${pct(treatmentRate)}; effect: ${pp(effect)}`}>
+              {pp(effect)}
+            </td>;
+          })}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function SensitivityResults({ analysis }: { analysis: SensitivityAnalysis }) {
+  const point = analysis.tipping_point;
+  const pointText = point.status === 'tipping_point_exists'
+    ? `The estimated treatment effect reaches zero when ${pct(point.treatment_missing_conversion_rate_at_zero_effect ?? 0)} of missing treatment outcomes are assumed to be conversions, holding the control assumption at ${pct(point.assumed_control_missing_conversion_rate ?? 0)}.`
+    : (point.interpretation ?? 'A tipping point could not be calculated.');
+
+  return <section className="sensitivity-results" aria-live="polite">
+    <div className="section-heading findings-heading">
+      <div><span className="step">04</span><h2>Missing-outcome sensitivity</h2></div>
+      <span className="muted">Pattern-mixture scenarios</span>
+    </div>
+    <p className="section-intro">
+      These results show how the treatment-minus-control effect changes under explicit assumptions about conversion among participants whose outcomes are missing.
+    </p>
+    <div className="metric-grid">
+      <Metric
+        label="Scenario-adjusted effect"
+        value={pp(analysis.assumption_scenario.risk_difference)}
+        sub={`Control missing conversion: ${pct(analysis.assumption_scenario.assumptions.control_missing_conversion_rate)} · Treatment: ${pct(analysis.assumption_scenario.assumptions.treatment_missing_conversion_rate)}`}
+      />
+      <Metric
+        label="Adjusted control conversion"
+        value={pct(analysis.assumption_scenario.control.sensitivity_adjusted_conversion_rate)}
+        sub={`${analysis.assumption_scenario.control.missing_n.toLocaleString()} missing control outcomes under the stated assumption`}
+      />
+      <Metric
+        label="Adjusted treatment conversion"
+        value={pct(analysis.assumption_scenario.treatment.sensitivity_adjusted_conversion_rate)}
+        sub={`${analysis.assumption_scenario.treatment.missing_n.toLocaleString()} missing treatment outcomes under the stated assumption`}
+      />
+      <Metric
+        label="Tipping point"
+        value={point.status === 'tipping_point_exists' ? pct(point.treatment_missing_conversion_rate_at_zero_effect ?? 0) : 'Not available'}
+        sub={point.status === 'tipping_point_exists' ? 'Assumed conversion rate among missing treatment outcomes for a zero effect' : point.status.replaceAll('_', ' ')}
+      />
+    </div>
+    <div className="tipping-note"><b>Tipping-point interpretation</b><p>{pointText}</p></div>
+    <div className="heatmap-heading">
+      <div><b>Two-arm sensitivity grid</b><span>{analysis.grid.scenario_count} assumption combinations</span></div>
+      <div className="heatmap-legend"><span className="legend-positive"/> Positive <span className="legend-negative"/> Negative</div>
+    </div>
+    <SensitivityHeatmap analysis={analysis}/>
+    <p className="sensitivity-caveat">
+      {analysis.assumption_scenario.inference_note} The grid cells are scenario-based point estimates, not p-values, confidence intervals, or an automatic correction for missing data. Assumptions must be justified using subject-matter knowledge and sensitivity analysis.
+    </p>
+  </section>;
+}
+
 export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [alpha, setAlpha] = useState('0.05');
   const [allocation, setAllocation] = useState('0.5');
+  const [sensitivityEnabled, setSensitivityEnabled] = useState(false);
+  const [controlMissingRate, setControlMissingRate] = useState('');
+  const [treatmentMissingRate, setTreatmentMissingRate] = useState('');
   const [report, setReport] = useState<AuditReport | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,10 +143,32 @@ export default function App() {
 
   async function runAudit() {
     if (!file) { setError('Select a CSV file first.'); return; }
+
+    let controlRate: number | undefined;
+    let treatmentRate: number | undefined;
+    if (sensitivityEnabled) {
+      controlRate = Number(controlMissingRate);
+      treatmentRate = Number(treatmentMissingRate);
+      if (controlMissingRate.trim() === '' || treatmentMissingRate.trim() === '') {
+        setError('Enter an assumed missing-outcome conversion rate for both control and treatment.');
+        return;
+      }
+      if (!Number.isFinite(controlRate) || !Number.isFinite(treatmentRate)
+        || controlRate < 0 || controlRate > 100 || treatmentRate < 0 || treatmentRate > 100) {
+        setError('Sensitivity assumptions must both be between 0 and 100 percent.');
+        return;
+      }
+    }
+
     setBusy(true); setError(''); setReport(null);
     const body = new FormData(); body.append('file', file);
+    const params = new URLSearchParams({ alpha, expected_allocation_ratio: allocation });
+    if (sensitivityEnabled && controlRate !== undefined && treatmentRate !== undefined) {
+      params.set('control_missing_conversion_rate', String(controlRate / 100));
+      params.set('treatment_missing_conversion_rate', String(treatmentRate / 100));
+    }
     try {
-      const response = await fetch(`${API_URL}/api/audit?alpha=${encodeURIComponent(alpha)}&expected_allocation_ratio=${encodeURIComponent(allocation)}`, { method: 'POST', body });
+      const response = await fetch(`${API_URL}/api/audit?${params.toString()}`, { method: 'POST', body });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail || 'The audit could not be completed.');
       setReport(payload as AuditReport);
@@ -78,6 +196,14 @@ export default function App() {
         </div>
         <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code></span></div>
         <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label></div>
+        <div className="sensitivity-config">
+          <label className="sensitivity-toggle"><input type="checkbox" checked={sensitivityEnabled} onChange={e => setSensitivityEnabled(e.target.checked)}/><span><b>Run missing-outcome sensitivity analysis</b><small>Optional · evaluates alternative conversion assumptions for missing participants</small></span></label>
+          {sensitivityEnabled && <div className="settings sensitivity-inputs">
+            <label>Assumed conversion among missing control outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 20" value={controlMissingRate} onChange={e => setControlMissingRate(e.target.value)}/></label>
+            <label>Assumed conversion among missing treatment outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 35" value={treatmentMissingRate} onChange={e => setTreatmentMissingRate(e.target.value)}/></label>
+            <p className="sensitivity-help">These are analyst-specified assumptions, not values inferred from the observed data. Both are required to run the analysis.</p>
+          </div>}
+        </div>
         {error && <div className="error"><CircleAlert size={17}/>{error}</div>}
         <button className="primary" onClick={runAudit} disabled={!file || busy || apiState === 'offline'}>{busy ? <><span className="spinner"/> Analyzing experiment…</> : <>Run experiment audit <span>→</span></>}</button>
         {apiState === 'offline' && <p className="api-help">The API is not reachable. Start the backend at <code>http://localhost:8000</code> and refresh.</p>}
@@ -100,6 +226,7 @@ export default function App() {
         <div className="method-note"><b>Inference method:</b> {report.inference.test_method.replaceAll('_', ' ')} · Two-sided test. The estimate, test, and Newcombe confidence interval use observed outcomes only, grouped by randomized assignment. Missing-outcome bounds use all randomized participants and extreme assumptions about missing binary outcomes; they are not confidence limits.</div>
         <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
         <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
+        {report.sensitivity_analysis && <SensitivityResults analysis={report.sensitivity_analysis}/>}
         <div className="caveat"><b>Interpretation boundary</b><p>{report.decision_guidance} An audit status does not prove an experiment valid or invalid. Diagnostics are screening signals and should be interpreted in the context of the randomization design and data collection process.</p></div>
         <div className="privacy"><ShieldCheck size={16}/>{report.privacy}</div>
       </section>}
