@@ -168,15 +168,28 @@ def find_treatment_tipping_point(
     control = arms["control"]
     treatment = arms["treatment"]
 
-    if treatment["missing_n"] == 0:
-     return {
-        "status": "no_treatment_missing_outcomes",
-        "treatment_missing_conversion_rate_at_zero_effect": None,
-    }
     control_adjusted_rate = (
         control["observed_conversions"]
         + control["missing_n"] * control_q
     ) / control["assigned_n"]
+
+    if treatment["missing_n"] == 0:
+        fixed_effect = (
+            treatment["observed_conversions"] / treatment["assigned_n"]
+            - control_adjusted_rate
+        )
+        return {
+            "status": "no_treatment_missing_outcomes",
+            "assumed_control_missing_conversion_rate": control_q,
+            "treatment_missing_conversion_rate_at_zero_effect": None,
+            "control_adjusted_conversion_rate": control_adjusted_rate,
+            "minimum_possible_effect": fixed_effect,
+            "maximum_possible_effect": fixed_effect,
+            "interpretation": (
+                "Treatment outcomes are fully observed; no treatment "
+                "missing-outcome assumption is needed."
+            ),
+        }
 
     required_rate = (
         control_adjusted_rate * treatment["assigned_n"]
