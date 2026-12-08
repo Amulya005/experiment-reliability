@@ -1,0 +1,36 @@
+name: Hillstrom real-data validation
+
+on:
+  push:
+    branches: [master, "feature/**"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-hillstrom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install core dependencies
+        run: python -m pip install -r requirements-core.txt
+      - name: Run validation unit tests
+        run: python -m pytest -q tests/test_hillstrom_validation.py
+      - name: Run real-data validation
+        run: python -m src.evaluation.hillstrom_validation --data data/raw/hillstrom.csv --output-dir reports/generated
+      - name: Add report to workflow summary
+        shell: bash
+        run: cat reports/generated/hillstrom_validation_results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reproducible validation outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: hillstrom-real-data-validation
+          path: reports/generated/
+          if-no-files-found: error
