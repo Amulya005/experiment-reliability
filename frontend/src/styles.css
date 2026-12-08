@@ -31,3 +31,21 @@
 .heat-cell.positive{background:#1d5a49}.heat-cell.negative{background:#65323c}.heat-cell.neutral{background:#354256}
 .sensitivity-caveat{font-size:10px;line-height:1.6;color:#899bb2;margin:12px 2px 0}
 @media(max-width:650px){.sensitivity-inputs{grid-template-columns:1fr}.heatmap-heading{align-items:flex-start;flex-direction:column}.sensitivity-grid{min-width:660px}}
+
+
+/* Native multi-arm experiment interface */
+.multi-arm-settings{margin:4px 0 18px;grid-template-columns:1fr 1fr}
+.multi-arm-settings label{font-size:11px;color:#98a7bb;display:flex;flex-direction:column;gap:8px}
+.multi-arm-settings input,.multi-arm-settings textarea{width:100%;background:#0c1625;color:#e3eaf5;border:1px solid #33445b;border-radius:8px;padding:11px;font:12px 'DM Mono',monospace;outline:none;resize:vertical}
+.multi-arm-settings input:focus,.multi-arm-settings textarea:focus{border-color:#75cddd}
+.multi-arm-settings .wide-field{grid-column:1/-1}
+.multi-arm-results{margin-top:18px;padding-top:4px;border-top:1px solid #29394e}
+.multi-arm-subheading{font:700 13px Manrope,sans-serif;color:#dce7f4;margin:22px 0 10px}
+.table-scroll{overflow-x:auto;border:1px solid #293a50;border-radius:8px;background:#0c1726}
+.multi-arm-table{width:100%;border-collapse:collapse;min-width:720px;font-size:10px;text-align:left}
+.multi-arm-table th,.multi-arm-table td{padding:10px 9px;border-bottom:1px solid #293a50;white-space:nowrap}
+.multi-arm-table thead th{background:#142337;color:#aebbd0;font-weight:600}
+.multi-arm-table tbody th{color:#dce7f4;font-weight:600}
+.multi-arm-table tbody td{color:#aebbd0;font-family:'DM Mono',monospace}
+.multi-arm-table tbody tr:last-child th,.multi-arm-table tbody tr:last-child td{border-bottom:0}
+@media(max-width:650px){.multi-arm-settings{grid-template-columns:1fr}.multi-arm-settings .wide-field{grid-column:auto}}

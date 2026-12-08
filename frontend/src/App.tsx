@@ -10,7 +10,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import type { AuditReport, Finding, SensitivityAnalysis } from './types';
+import type { AuditReport, Finding, MultiArmAnalysis, SensitivityAnalysis } from './types';
 
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:8000');
 const pct = (value: number) => `${(value * 100).toFixed(2)}%`;
@@ -115,11 +115,80 @@ function SensitivityResults({ analysis }: { analysis: SensitivityAnalysis }) {
   </section>;
 }
 
+
+function MultiArmSensitivityGridView({ arm, grid }: {
+  arm: string;
+  grid: { scenario_count: number; scenarios: Array<{ control_missing_conversion_rate: number; treatment_missing_conversion_rate: number; risk_difference: number }> };
+}) {
+  const rates = Array.from(new Set(grid.scenarios.map(item => item.control_missing_conversion_rate))).sort((a, b) => a - b);
+  const lookup = new Map(grid.scenarios.map(item => [
+    `${item.control_missing_conversion_rate.toFixed(4)}:${item.treatment_missing_conversion_rate.toFixed(4)}`,
+    item.risk_difference,
+  ]));
+  return <>
+    <h4 className="multi-arm-subheading">{arm} vs control · {grid.scenario_count} scenarios</h4>
+    <div className="heatmap-scroll">
+      <table className="sensitivity-grid" aria-label={`${arm} versus control missing-outcome sensitivity grid`}>
+        <thead><tr><th scope="col">Control ↓ / {arm} →</th>{rates.map(rate => <th scope="col" key={rate}>{Math.round(rate * 100)}%</th>)}</tr></thead>
+        <tbody>{rates.map(controlRate => <tr key={controlRate}>
+          <th scope="row">{Math.round(controlRate * 100)}%</th>
+          {rates.map(treatmentRate => {
+            const effect = lookup.get(`${controlRate.toFixed(4)}:${treatmentRate.toFixed(4)}`) ?? 0;
+            const tone = effect > 1e-10 ? 'positive' : effect < -1e-10 ? 'negative' : 'neutral';
+            return <td className={`heat-cell ${tone}`} key={treatmentRate} title={`Control missing conversion: ${pct(controlRate)}; ${arm} missing conversion: ${pct(treatmentRate)}; effect: ${pp(effect)}`}>{pp(effect)}</td>;
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </>;
+}
+
+function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
+  const sensitivity = analysis.sensitivity_analysis;
+  return <section className="multi-arm-results">
+    <div className="section-heading findings-heading"><div><span className="step">02</span><h2>Three-arm experiment analysis</h2></div><span className="muted">Control: {analysis.control_arm}</span></div>
+    <div className="metric-grid">
+      <Metric label="Omnibus chi-square p-value" value={analysis.omnibus.p_value.toPrecision(3)} sub={`${analysis.omnibus.degrees_of_freedom} degrees of freedom · ${analysis.omnibus.significant ? 'Evidence of differences across arms' : 'No omnibus difference detected'}`}/>
+      <Metric label="Minimum expected cell" value={analysis.omnibus.minimum_expected_cell_count.toFixed(1)} sub={analysis.omnibus.sparse_expected_cells ? 'Sparse-cell caution applies' : 'All expected cells at least five'}/>
+    </div>
+    <p className="sensitivity-caveat">{analysis.omnibus.caution} The omnibus test does not identify which arms differ; consult the multiplicity-adjusted contrasts below.</p>
+    <h3 className="multi-arm-subheading">Conversion by randomized arm</h3>
+    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Assigned arm</th><th>Assigned</th><th>Observed</th><th>Missing</th><th>Conversions</th><th>Conversion rate</th><th>Risk difference vs control</th></tr></thead><tbody>
+      {analysis.arms.map(arm => <tr key={arm.arm}><th>{arm.arm}{arm.arm === analysis.control_arm ? ' (control)' : ''}</th><td>{arm.assigned_n.toLocaleString()}</td><td>{arm.observed_n.toLocaleString()}</td><td>{arm.missing_n.toLocaleString()}</td><td>{arm.conversions.toLocaleString()}</td><td>{pct(arm.conversion_rate)}</td><td>{pp(arm.risk_difference_vs_control)}</td></tr>)}
+    </tbody></table></div>
+    <h3 className="multi-arm-subheading">Planned treatment vs control contrasts</h3>
+    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>Newcombe 95% CI</th><th>Raw p</th><th>Holm p</th><th>Test</th></tr></thead><tbody>
+      {analysis.planned_control_comparisons.map(item => <tr key={item.arm_a}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{pp(item.ci_low)} to {pp(item.ci_high)}</td><td>{item.p_value.toPrecision(3)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td><td>{item.test_method.replaceAll('_', ' ')}</td></tr>)}
+    </tbody></table></div>
+    <p className="sensitivity-caveat">The treatment-vs-control family is Holm-adjusted across all non-control arms. The following all-pairwise family is a separate, secondary family with its own Holm adjustment.</p>
+    <h3 className="multi-arm-subheading">All pairwise comparisons (secondary)</h3>
+    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>95% CI</th><th>Holm p</th></tr></thead><tbody>
+      {analysis.all_pairwise_secondary_comparisons.map(item => <tr key={`${item.arm_a}-${item.arm_b}`}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{pp(item.ci_low)} to {pp(item.ci_high)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td></tr>)}
+    </tbody></table></div>
+    <div className="tipping-note"><b>Missingness across arms</b><p>{Object.entries(analysis.missingness_comparison.rates_by_arm).map(([arm, rate]) => `${arm}: ${pct(rate)}`).join(' · ')} · range {pct(analysis.missingness_comparison.absolute_rate_range)} · p={analysis.missingness_comparison.p_value.toPrecision(3)}</p></div>
+    {sensitivity && <>
+      <h3 className="multi-arm-subheading">Arm-specific MNAR sensitivity</h3>
+      <p className="section-intro">Assumed conversion rates among missing outcomes: {Object.entries(sensitivity.assumptions).map(([arm, rate]) => `${arm}: ${pct(rate)}`).join(' · ')}</p>
+      <div className="metric-grid">{Object.entries(sensitivity.adjusted_conversion_rates).map(([arm, rate]) => { const comparison = sensitivity.comparisons_vs_control[arm]; return <Metric key={arm} label={`${arm} adjusted conversion`} value={pct(rate)} sub={comparison ? `${pp(comparison.risk_difference_vs_control)} vs control` : 'Control arm'}/>; })}</div>
+      <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Treatment arm</th><th>Adjusted effect vs control</th><th>Tipping point</th><th>Pairwise scenarios</th></tr></thead><tbody>
+        {Object.entries(sensitivity.comparisons_vs_control).map(([arm, result]) => <tr key={arm}><th>{arm}</th><td>{pp(result.risk_difference_vs_control)}</td><td>{result.tipping_point.treatment_missing_conversion_rate_at_zero_effect === null ? result.tipping_point.status.replaceAll('_', ' ') : pct(result.tipping_point.treatment_missing_conversion_rate_at_zero_effect)}</td><td>{sensitivity.pairwise_grids[arm]?.scenario_count ?? 0}</td></tr>)}
+      </tbody></table></div>
+      {Object.entries(sensitivity.pairwise_grids).map(([arm, grid]) => <MultiArmSensitivityGridView key={arm} arm={arm} grid={grid}/>)}
+      <p className="sensitivity-caveat">{sensitivity.inference_note} Each 11 × 11 grid varies the control and one treatment-arm assumption; the other arm's assumptions do not enter that pairwise contrast.</p>
+    </>}
+    <p className="method-note">{analysis.inference_note}</p>
+  </section>;
+}
+
 export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [alpha, setAlpha] = useState('0.05');
   const [allocation, setAllocation] = useState('0.5');
+  const [analysisMode, setAnalysisMode] = useState<'two-arm' | 'multi-arm'>('two-arm');
+  const [controlArm, setControlArm] = useState('No E-Mail');
+  const [expectedArmAllocation, setExpectedArmAllocation] = useState('');
+  const [multiArmRates, setMultiArmRates] = useState('');
   const [sensitivityEnabled, setSensitivityEnabled] = useState(false);
   const [controlMissingRate, setControlMissingRate] = useState('');
   const [treatmentMissingRate, setTreatmentMissingRate] = useState('');
@@ -143,6 +212,37 @@ export default function App() {
 
   async function runAudit() {
     if (!file) { setError('Select a CSV file first.'); return; }
+
+    if (analysisMode === 'multi-arm') {
+      if (!controlArm.trim()) { setError('Enter the exact control arm label from assigned_arm.'); return; }
+      const body = new FormData(); body.append('file', file);
+      const params = new URLSearchParams({ alpha, control_arm: controlArm.trim() });
+      try {
+        if (expectedArmAllocation.trim()) {
+          const allocationObject = JSON.parse(expectedArmAllocation);
+          if (!allocationObject || Array.isArray(allocationObject) || typeof allocationObject !== 'object') throw new Error('Expected allocation must be a JSON object mapping every arm label to its planned share (proportions that sum to 1).');
+          params.set('expected_arm_allocation', JSON.stringify(allocationObject));
+        }
+        if (multiArmRates.trim()) {
+          const ratesObject = JSON.parse(multiArmRates);
+          if (!ratesObject || Array.isArray(ratesObject) || typeof ratesObject !== 'object') throw new Error('Missing-outcome assumptions must be a JSON object mapping every arm label to a probability between 0 and 1.');
+          params.set('missing_conversion_rates', JSON.stringify(ratesObject));
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Invalid multi-arm JSON settings.');
+        return;
+      }
+      setBusy(true); setError(''); setReport(null);
+      try {
+        const response = await fetch(`${API_URL}/api/audit?${params.toString()}`, { method: 'POST', body });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'The multi-arm audit could not be completed.');
+        setReport(payload as AuditReport);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Unexpected error.');
+      } finally { setBusy(false); }
+      return;
+    }
 
     let controlRate: number | undefined;
     let treatmentRate: number | undefined;
@@ -194,16 +294,15 @@ export default function App() {
           <input ref={inputRef} type="file" accept=".csv,text/csv" hidden onChange={e => selectFile(e.target.files?.[0] || null)}/>
           {file ? <><span className="upload-icon success"><FileSpreadsheet size={25}/></span><strong>{file.name}</strong><span>{(file.size / 1024).toFixed(1)} KB · Ready to analyze</span><button className="remove-file" onClick={e => { e.stopPropagation(); selectFile(null); if (inputRef.current) inputRef.current.value = ''; }} aria-label="Remove file"><X size={16}/></button></> : <><span className="upload-icon"><UploadCloud size={26}/></span><strong>Drop your experiment CSV here</strong><span>or <em>browse files</em> on your computer</span></>}
         </div>
-        <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code></span></div>
-        <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label></div>
-        <div className="sensitivity-config">
-          <label className="sensitivity-toggle"><input type="checkbox" checked={sensitivityEnabled} onChange={e => setSensitivityEnabled(e.target.checked)}/><span><b>Run missing-outcome sensitivity analysis</b><small>Optional · evaluates alternative conversion assumptions for missing participants</small></span></label>
-          {sensitivityEnabled && <div className="settings sensitivity-inputs">
-            <label>Assumed conversion among missing control outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 20" value={controlMissingRate} onChange={e => setControlMissingRate(e.target.value)}/></label>
-            <label>Assumed conversion among missing treatment outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 35" value={treatmentMissingRate} onChange={e => setTreatmentMissingRate(e.target.value)}/></label>
-            <p className="sensitivity-help">These are analyst-specified assumptions, not values inferred from the observed data. Both are required to run the analysis.</p>
-          </div>}
-        </div>
+        <div className="settings analysis-mode"><label>Experiment design<select value={analysisMode} onChange={e => { setAnalysisMode(e.target.value as 'two-arm' | 'multi-arm'); setReport(null); setError(''); }}><option value="two-arm">Two-arm experiment</option><option value="multi-arm">Three-arm / multi-arm experiment</option></select></label></div>
+        {analysisMode === 'multi-arm' ? <>
+          <div className="schema"><ShieldCheck size={16}/><span><b>Required:</b> <code>assigned_arm</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_arm</code>. Include at least three distinct arm labels.</span></div>
+          <div className="settings multi-arm-settings"><label>Control arm label<input value={controlArm} onChange={e => setControlArm(e.target.value)} placeholder="Exact label from assigned_arm"/></label><label>Significance level (α)<select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Expected allocation (JSON, optional)<textarea rows={3} value={expectedArmAllocation} onChange={e => setExpectedArmAllocation(e.target.value)} placeholder={'{"No E-Mail":0.3333,"Mens E-Mail":0.3333,"Womens E-Mail":0.3334}'} /></label><label className="wide-field">Missing-outcome conversion assumptions (JSON, optional)<textarea rows={3} value={multiArmRates} onChange={e => setMultiArmRates(e.target.value)} placeholder={'{\"No E-Mail\":0.25,\"Mens E-Mail\":0.35,\"Womens E-Mail\":0.40}'} /></label><p className="sensitivity-help wide-field">Allocation shares must sum to 1. Missing-outcome assumptions must provide a probability from 0 to 1 for every arm. Leave empty to skip that optional analysis.</p></div>
+        </> : <>
+          <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code></span></div>
+          <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label></div>
+          <div className="sensitivity-config"><label className="sensitivity-toggle"><input type="checkbox" checked={sensitivityEnabled} onChange={e => setSensitivityEnabled(e.target.checked)}/><span><b>Run missing-outcome sensitivity analysis</b><small>Optional · evaluates alternative conversion assumptions for missing participants</small></span></label>{sensitivityEnabled && <div className="settings sensitivity-inputs"><label>Assumed conversion among missing control outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 20" value={controlMissingRate} onChange={e => setControlMissingRate(e.target.value)}/></label><label>Assumed conversion among missing treatment outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 35" value={treatmentMissingRate} onChange={e => setTreatmentMissingRate(e.target.value)}/></label><p className="sensitivity-help">These are analyst-specified assumptions, not values inferred from the observed data. Both are required to run the analysis.</p></div>}</div>
+        </>}
         {error && <div className="error"><CircleAlert size={17}/>{error}</div>}
         <button className="primary" onClick={runAudit} disabled={!file || busy || apiState === 'offline'}>{busy ? <><span className="spinner"/> Analyzing experiment…</> : <>Run experiment audit <span>→</span></>}</button>
         {apiState === 'offline' && <p className="api-help">The API is not reachable. Start the backend at <code>http://localhost:8000</code> and refresh.</p>}
@@ -212,6 +311,11 @@ export default function App() {
       {report && <section className="results" aria-live="polite">
         <div className="result-heading"><div><div className="eyebrow">02 · AUDIT RESULTS</div><h2>{report.file_name}</h2><p>{report.rows_received.toLocaleString()} rows analyzed · {report.missing_outcomes.toLocaleString()} missing outcomes</p></div><button className="secondary" onClick={downloadReport}><ArrowDownToLine size={16}/> Export JSON</button></div>
         <div className={`status-banner ${report.overall_status}`}><div className="status-symbol">{report.overall_status === 'no_major_issues_detected' ? <CheckCircle2/> : <CircleAlert/>}</div><div><strong>{statusLabel(report.overall_status)}</strong><p>{report.interpretation}</p></div></div>
+        {report.multi_arm_analysis ? <>
+          <MultiArmResults analysis={report.multi_arm_analysis}/>
+          <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
+          <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
+        </> : report.inference ? <>
         <div className="metric-grid">
           <Metric label="Complete-case effect" value={pp(report.inference.complete_case_effect)} sub={`${((1 - report.inference.alpha) * 100).toFixed(0)}% CI ${pp(report.inference.ci_low)} to ${pp(report.inference.ci_high)} · observed outcomes only`}/>
           <Metric label="P-value" value={report.inference.p_value.toPrecision(3)} sub={`α = ${report.inference.alpha.toFixed(2)} · ${report.inference.significant ? 'Statistically significant' : 'Not statistically significant'}`}/>
@@ -227,6 +331,7 @@ export default function App() {
         <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
         <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
         {report.sensitivity_analysis && <SensitivityResults analysis={report.sensitivity_analysis}/>}
+        </> : null}
         <div className="caveat"><b>Interpretation boundary</b><p>{report.decision_guidance} An audit status does not prove an experiment valid or invalid. Diagnostics are screening signals and should be interpreted in the context of the randomization design and data collection process.</p></div>
         <div className="privacy"><ShieldCheck size={16}/>{report.privacy}</div>
       </section>}
