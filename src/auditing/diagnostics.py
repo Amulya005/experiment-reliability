@@ -95,7 +95,13 @@ def run_diagnostics(
             srm_detected,
             "high" if srm_detected else "info",
             f"Treatment assignment ratio was {observed_ratio:.4%} ({treatment_n}/{n}); expected {expected_allocation_ratio:.4%}; exact binomial p={srm_p:.6g}.",
-            "Observed allocation is inconsistent with the configured Bernoulli assignment probability at the selected significance level.",
+            (
+                "A statistically significant sample-ratio mismatch was detected under the "
+                "configured Bernoulli allocation assumption."
+                if srm_detected
+                else "No statistically significant sample-ratio mismatch was detected under "
+                "the configured Bernoulli allocation assumption."
+            ),
             "An allocation discrepancy can signal implementation or eligibility problems. An SRM alert alone does not establish bias or invalidate the treatment estimate.",
             "Verify eligibility rules, assignment logging, randomization implementation, and whether Bernoulli rather than fixed-size assignment was used.",
             srm_p,
@@ -117,7 +123,13 @@ def run_diagnostics(
                 mismatch_detected,
                 "high" if mismatch_detected else "info",
                 f"{mismatch_n}/{n} users ({mismatch_rate:.4%}) have exposure different from assignment; screening threshold {exposure_mismatch_threshold:.4%}.",
-                "Treatment exposure does not consistently match randomized assignment.",
+                (
+                    "The observed assignment/exposure mismatch rate exceeded the configured "
+                    "screening threshold."
+                    if mismatch_detected
+                    else "The observed assignment/exposure mismatch rate did not exceed the "
+                    "configured screening threshold."
+                ),
                 "The intention-to-treat effect remains defined by assignment, but noncompliance or logging errors can dilute or complicate interpretation.",
                 "Keep assignment as the primary analysis grouping; investigate exposure instrumentation and report the mismatch rate.",
             )
@@ -170,7 +182,18 @@ def run_diagnostics(
                 else "info"
             ),
             f"Control missing rate {missing_rates[0]:.4%}; treatment missing rate {missing_rates[1]:.4%}; absolute difference {missing_difference:.4%}; Fisher exact p={missing_p:.6g}.",
-            "Outcome observability differs between randomized arms when the difference meets both the statistical and rate thresholds.",
+            (
+                "The observed missing-outcome rate difference met both the configured rate "
+                "and statistical significance thresholds."
+                if missing_detected
+                else (
+                    "The observed missing-outcome rate difference met the configured rate "
+                    "threshold but did not meet the statistical significance threshold."
+                    if missing_difference >= missingness_difference_threshold
+                    else "The observed missing-outcome rate difference did not meet the "
+                    "configured rate threshold."
+                )
+            ),
             "Complete-case conversion rates may be biased if missingness depends on treatment or the unobserved outcome; precision may also be reduced.",
             "Investigate outcome collection by arm, quantify missingness, and use sensitivity analyses or justified missing-data methods before making a decision.",
             missing_p,
