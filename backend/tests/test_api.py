@@ -188,3 +188,21 @@ def test_multi_arm_rejects_invalid_allocation_json_and_mixed_schema():
     )
     assert response.status_code == 422
     assert "do not mix" in response.json()["detail"]
+
+
+
+def test_three_arm_endpoint_accepts_unassigned_exposure_label_and_flags_mismatch():
+    csv = _three_arm_csv().replace(
+        "Mens E-Mail,Mens E-Mail,1\n",
+        "Mens E-Mail,Not Delivered,1\n",
+        5,
+    )
+    response = client.post(
+        "/api/audit?control_arm=No%20E-Mail",
+        files={"file": ("three-arm-exposure.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    finding = next(item for item in payload["findings"] if item["id"] == "ASSIGNMENT_EXPOSURE_MISMATCH")
+    assert finding["status"] == "detected"
+    assert "5/300 records" in finding["evidence"]

@@ -94,8 +94,8 @@ def _validate_frame(frame: pd.DataFrame) -> str:
             if exposure.isna().any():
                 raise HTTPException(status_code=422, detail="Column 'exposed_arm' must not contain missing labels.")
             frame["exposed_arm"] = exposure.astype(str).str.strip()
-            if (frame["exposed_arm"] == "").any() or not set(frame["exposed_arm"].unique()).issubset(set(frame["assigned_arm"].unique())):
-                raise HTTPException(status_code=422, detail="Column 'exposed_arm' must contain nonblank labels present in assigned_arm.")
+            if (frame["exposed_arm"] == "").any():
+                raise HTTPException(status_code=422, detail="Column 'exposed_arm' must contain nonblank observed delivery labels.")
     else:
         required = {"assigned_treatment", "converted"}
         missing = required - set(frame.columns)
