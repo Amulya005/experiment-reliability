@@ -1,0 +1,44 @@
+# Native multi-arm experiment analysis
+
+## CSV contract
+
+The categorical schema uses:
+
+- `assigned_arm`: required, nonblank randomized arm label; at least three distinct labels are required for multi-arm mode.
+- `converted`: required binary outcome (`0`, `1`, or blank for missing).
+- `exposed_arm`: optional observed campaign-delivery label. It must be nonblank, but it may differ from the assigned-arm vocabulary so non-delivery or unexpected delivery labels can be detected.
+
+This schema is mutually exclusive with the legacy two-arm `assigned_treatment` / `exposed_treatment` schema. Existing two-arm behavior remains unchanged.
+
+## Statistical procedure
+
+1. **Omnibus comparison:** Pearson chi-square test of independence for observed conversion by assigned arm. The result includes expected cell counts and a sparse-cell caution. The chi-square approximation may be unreliable with small expected counts.
+2. **Planned contrasts:** each non-control arm versus the analyst-selected control. Each contrast includes a risk difference, Newcombe score 95% interval, and two-sided pooled two-proportion z-test. If any expected 2×2 cell is below five, the pairwise test uses two-sided Fisher exact instead. Holm adjustment is applied across the planned treatment-versus-control family.
+3. **Secondary all-pairwise contrasts:** every unordered arm pair, with its own separately Holm-adjusted p-value family. This includes treatment-versus-treatment comparisons and must be described as secondary unless pre-specified otherwise.
+4. **Missingness:** missing-versus-observed outcomes are compared across all arms with a Pearson chi-square test; per-arm rates, expected counts, and the absolute range are returned. Sparse expected counts are flagged for caution. When no outcomes are missing, the test is reported as a degenerate no-missing case rather than failing.
+5. **Allocation diagnostic:** a Pearson goodness-of-fit test is run only when the analyst supplies planned allocation proportions for every arm. The supplied proportions must be positive and sum to one. Expected arm counts below five are flagged as a sparse-cell caution. The method assumes independent multinomial assignment; blocked, clustered, stratified, and fixed-size designs require design-matched checks.
+6. **Exposure diagnostic:** when `exposed_arm` exists, the observed mismatch rate is reported against a 1% screening threshold. Exposure labels may differ from assigned labels (for example, `Not Delivered`); that difference is counted as a mismatch. Randomized assignment remains the primary analysis grouping.
+
+All conversion-rate tests and intervals are complete-case. Assigned denominators and missing counts remain visible. The audit status is a screening summary, not proof that an experiment is valid or invalid.
+
+## Arm-specific MNAR sensitivity
+
+The `missing_conversion_rates` API parameter is a JSON object mapping every exact arm label to an analyst-specified probability from zero to one. Adjusted arm conversion is calculated as:
+
+`(observed conversions + missing assigned participants × assumed conversion probability among missing) / assigned participants`.
+
+For each treatment arm, the API reports its scenario-adjusted risk difference versus control, a conditional tipping point, and an 11×11 pairwise grid varying only the control and that treatment arm's missing-outcome assumptions. Assumptions for other treatment arms remain in the displayed scenario but do not enter that pairwise risk difference. These are scenario point estimates, not confidence intervals or p-values.
+
+## API example
+
+POST `/api/audit` with multipart CSV file and query parameters:
+
+- `control_arm=No E-Mail`
+- `expected_arm_allocation={"No E-Mail":0.3333,"Mens E-Mail":0.3333,"Womens E-Mail":0.3334}` (optional, but required to run the allocation diagnostic)
+- `missing_conversion_rates={"No E-Mail":0.25,"Mens E-Mail":0.35,"Womens E-Mail":0.40}` (optional)
+
+Values in both JSON objects are proportions, not percentages. Exact keys must match the CSV's `assigned_arm` labels.
+
+## Hillstrom-specific notes
+
+The existing Hillstrom CSV has three groups (`No E-Mail`, `Mens E-Mail`, `Womens E-Mail`) and a binary `conversion` outcome. The reproduction command maps `segment` to `assigned_arm` and `conversion` to `converted` and runs all three arms in one analysis. Its equal one-third allocation diagnostic is an explicit analyst assumption and should be checked against the source experiment protocol. The source contains no separate observed exposure field.

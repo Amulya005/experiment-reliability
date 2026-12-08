@@ -197,3 +197,33 @@ python -m pytest -q tests/test_hillstrom_validation.py
 ```
 
 See [docs/hillstrom_validation_protocol.md](docs/hillstrom_validation_protocol.md). Generated JSON and Markdown reports are written under `reports/generated/` and are not committed by default. The raw source has no native missing outcomes in the current profile; MNAR masking is injected only for controlled software validation, with original outcomes retained as ground truth.
+
+
+## Native Three-Arm / Multi-Arm Experiments
+
+The API and React interface support categorical randomized assignments through `assigned_arm` (three or more distinct labels) and binary outcomes through `converted`. Optional `exposed_arm` records observed campaign delivery and may contain a label different from assignment (for example, `Not Delivered`). This categorical schema is mutually exclusive with the legacy `assigned_treatment` / `exposed_treatment` schema; existing two-arm uploads remain supported.
+
+Multi-arm analysis reports a Pearson omnibus chi-square test, arm-level observed conversion rates, Newcombe risk-difference intervals for pairwise contrasts, Holm-adjusted planned treatment-versus-control comparisons, and a separately adjusted secondary all-pairwise family. The omnibus asymptotic p-value is flagged when expected cells are sparse. Multi-category allocation diagnostics require the planned allocation map; the API never infers the design from observed counts.
+
+Optional multi-arm MNAR sensitivity uses `missing_conversion_rates` as a JSON object mapping every arm label to a probability in [0, 1]. It reports arm-adjusted conversion rates, treatment-versus-control tipping points, and one 11 × 11 pairwise control grid per treatment arm.
+
+Example CSV:
+
+```csv
+assigned_arm,exposed_arm,converted
+No E-Mail,No E-Mail,0
+Mens E-Mail,Mens E-Mail,1
+Womens E-Mail,Womens E-Mail,0
+```
+
+Example API parameters: `control_arm=No E-Mail`, `expected_arm_allocation={"No E-Mail":0.3333,"Mens E-Mail":0.3333,"Womens E-Mail":0.3334}`. The allocation shares must sum to 1. If no planned allocation is supplied, the SRM-style allocation check is marked not run.
+
+The omnibus test assesses any conversion-rate difference across arms; it does not identify the differing arms. Pairwise comparisons require multiplicity correction and should be interpreted with the randomization design in mind. Complete-case tests exclude missing outcomes; arm-level missingness and scenario-based MNAR assumptions are reported separately. The sensitivity assumptions do not create p-values or confidence intervals.
+
+Run the native three-arm Hillstrom report with:
+
+```powershell
+python -m src.evaluation.analyze_hillstrom_multi_arm --data data/raw/hillstrom.csv --output-dir reports/generated
+```
+
+See [docs/multi_arm_analysis.md](docs/multi_arm_analysis.md) for the estimands, test families, assumptions, and API contract.

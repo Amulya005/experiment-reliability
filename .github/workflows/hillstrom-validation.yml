@@ -25,9 +25,13 @@ jobs:
         run: python -m pytest -q tests/test_hillstrom_validation.py
       - name: Run real-data validation
         run: python -m src.evaluation.hillstrom_validation --data data/raw/hillstrom.csv --output-dir reports/generated
+      - name: Run native three-arm Hillstrom analysis
+        run: python -m src.evaluation.analyze_hillstrom_multi_arm --data data/raw/hillstrom.csv --output-dir reports/generated
       - name: Add report to workflow summary
         shell: bash
-        run: cat reports/generated/hillstrom_validation_results.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          cat reports/generated/hillstrom_validation_results.md >> "$GITHUB_STEP_SUMMARY"
+          cat reports/generated/hillstrom_three_arm_results.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload reproducible validation outputs
         uses: actions/upload-artifact@v4
         with:

@@ -66,6 +66,76 @@ export type SensitivityAnalysis = {
   };
 };
 
+
+export type MultiArmComparison = {
+  arm_a: string;
+  arm_b: string;
+  risk_difference: number;
+  arm_a_rate: number;
+  arm_b_rate: number;
+  ci_low: number;
+  ci_high: number;
+  p_value: number;
+  holm_adjusted_p_value: number;
+  significant_after_holm: boolean;
+  test_method: string;
+  comparison_family: string;
+};
+
+export type MultiArmAnalysis = {
+  control_arm: string;
+  alpha: number;
+  arms: Array<{
+    arm: string;
+    assigned_n: number;
+    observed_n: number;
+    missing_n: number;
+    conversions: number;
+    conversion_rate: number;
+    missing_rate: number;
+    risk_difference_vs_control: number;
+    ci_low_vs_control: number;
+    ci_high_vs_control: number;
+    p_value_vs_control: number;
+    holm_adjusted_p_value_vs_control: number;
+    relative_lift_vs_control: number | null;
+  }>;
+  omnibus: {
+    method: string;
+    statistic: number;
+    p_value: number;
+    degrees_of_freedom: number;
+    significant: boolean;
+    minimum_expected_cell_count: number;
+    sparse_expected_cells: boolean;
+    caution: string;
+  };
+  planned_control_comparisons: MultiArmComparison[];
+  all_pairwise_secondary_comparisons: MultiArmComparison[];
+  missingness_comparison: {
+    p_value: number;
+    absolute_rate_range: number;
+    rates_by_arm: Record<string, number>;
+    method: string;
+    sparse_expected_cells: boolean;
+  };
+  sensitivity_analysis?: {
+    assumptions: Record<string, number>;
+    adjusted_conversion_rates: Record<string, number>;
+    comparisons_vs_control: Record<string, {
+      risk_difference_vs_control: number;
+      tipping_point: { status: string; treatment_missing_conversion_rate_at_zero_effect: number | null };
+    }>;
+    pairwise_grids: Record<string, {
+    scenario_count: number;
+    scenarios: Array<{ control_missing_conversion_rate: number; treatment_missing_conversion_rate: number; risk_difference: number }>;
+  }>;
+    inference_note: string;
+  };
+  interpretation: string;
+  inference_note: string;
+};
+
 export type AuditReport = {
   file_name: string;
   rows_received: number;
@@ -77,7 +147,7 @@ export type AuditReport = {
   detected_finding_count: number;
   not_run_finding_count: number;
   findings: Finding[];
-  inference: {
+  inference?: {
     control_n: number;
     treatment_n: number;
     control_assigned_n: number;
@@ -105,5 +175,6 @@ export type AuditReport = {
     treatment_missing_n: number;
   };
   sensitivity_analysis?: SensitivityAnalysis;
+  multi_arm_analysis?: MultiArmAnalysis;
   privacy: string;
 };

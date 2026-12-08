@@ -120,3 +120,71 @@ def test_audit_without_exposure_marks_checks_incomplete():
     payload = response.json()
     assert payload["overall_status"] == "incomplete_checks"
     assert payload["not_run_finding_count"] == 1
+
+
+
+def _three_arm_csv() -> str:
+    rows = ["assigned_arm,exposed_arm,converted"]
+    for arm, conversions in (("No E-Mail", 10), ("Mens E-Mail", 18), ("Womens E-Mail", 15)):
+        rows.extend([f"{arm},{arm},1"] * conversions)
+        rows.extend([f"{arm},{arm},0"] * (100 - conversions))
+    return "\n".join(rows) + "\n"
+
+
+def test_three_arm_endpoint_returns_omnibus_and_adjusted_pairwise_results():
+    response = client.post(
+        "/api/audit?control_arm=No%20E-Mail&expected_arm_allocation=%7B%22No%20E-Mail%22%3A0.3333333333%2C%22Mens%20E-Mail%22%3A0.3333333333%2C%22Womens%20E-Mail%22%3A0.3333333334%7D",
+        files={"file": ("three-arm.csv", _three_arm_csv(), "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    analysis = payload["multi_arm_analysis"]
+    assert len(analysis["arms"]) == 3
+    assert analysis["omnibus"]["method"] == "pearson_chi_square_independence"
+    assert len(analysis["planned_control_comparisons"]) == 2
+    assert len(analysis["all_pairwise_secondary_comparisons"]) == 3
+    assert analysis["planned_control_comparisons"][0]["holm_adjusted_p_value"] is not None
+    assert payload["overall_status"] == "no_major_issues_detected"
+
+
+def test_three_arm_endpoint_runs_arm_specific_mnar_sensitivity():
+    csv = _three_arm_csv().replace("Mens E-Mail,Mens E-Mail,0\n", "Mens E-Mail,Mens E-Mail,\n", 5)
+    rates = '{"No E-Mail":0.2,"Mens E-Mail":0.5,"Womens E-Mail":0.3}'
+    import urllib.parse
+    response = client.post(
+        "/api/audit?control_arm=No%20E-Mail&missing_conversion_rates=" + urllib.parse.quote(rates),
+        files={"file": ("three-arm-mnar.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    sensitivity = response.json()["multi_arm_analysis"]["sensitivity_analysis"]
+    assert set(sensitivity["adjusted_conversion_rates"]) == {"No E-Mail", "Mens E-Mail", "Womens E-Mail"}
+    assert sensitivity["pairwise_grids"]["Mens E-Mail"]["scenario_count"] == 121
+
+
+def test_three_arm_requires_control_label():
+    response = client.post(
+        "/api/audit",
+        files={"file": ("three-arm.csv", _three_arm_csv(), "text/csv")},
+    )
+    assert response.status_code == 422
+    assert "control_arm" in response.json()["detail"]
+
+
+def test_multi_arm_rejects_invalid_allocation_json_and_mixed_schema():
+    import urllib.parse
+    csv = _three_arm_csv()
+    response = client.post(
+        "/api/audit?control_arm=No%20E-Mail&expected_arm_allocation=" + urllib.parse.quote("null"),
+        files={"file": ("three-arm.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 422
+    mixed = csv.replace("assigned_arm,exposed_arm,converted", "assigned_arm,exposed_arm,assigned_treatment,converted")
+    mixed = mixed.replace("No E-Mail,No E-Mail,", "No E-Mail,No E-Mail,0,")
+    mixed = mixed.replace("Mens E-Mail,Mens E-Mail,", "Mens E-Mail,Mens E-Mail,1,")
+    mixed = mixed.replace("Womens E-Mail,Womens E-Mail,", "Womens E-Mail,Womens E-Mail,1,")
+    response = client.post(
+        "/api/audit?control_arm=No%20E-Mail",
+        files={"file": ("mixed-schema.csv", mixed, "text/csv")},
+    )
+    assert response.status_code == 422
+    assert "do not mix" in response.json()["detail"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import os
 from pathlib import Path
@@ -12,16 +13,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from src.auditing.audit import audit_experiment
+from src.auditing.multi_arm_audit import audit_multi_arm_experiment
+from src.statistics.multi_arm import run_multi_arm_mnar_sensitivity
 from src.statistics.missingness_sensitivity import (
     build_sensitivity_grid,
     find_treatment_tipping_point,
     run_mnar_sensitivity,
 )
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 MAX_ROWS = int(os.getenv("MAX_CSV_ROWS", "250000"))
-ALLOWED_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment"}
+BINARY_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment"}
+MULTI_ARM_COLUMNS = {"assigned_arm", "converted", "exposed_arm"}
 
 app = FastAPI(
     title="Experiment Reliability API",
@@ -29,7 +33,7 @@ app = FastAPI(
     description=(
         "Upload a randomized experiment CSV and receive complete-case inference, "
         "missing-outcome identification bounds, transparent data-quality diagnostics, "
-        "and optional pattern-mixture sensitivity analysis. Uploaded data are "
+        "optional pattern-mixture sensitivity analysis, and native multi-arm comparisons. Uploaded data are "
         "processed in memory and are not persisted by this API."
     ),
 )
@@ -59,59 +63,62 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
-def _validate_frame(frame: pd.DataFrame) -> None:
+def _validate_frame(frame: pd.DataFrame) -> str:
     if frame.empty:
         raise HTTPException(status_code=422, detail="The CSV contains no data rows.")
     if len(frame) > MAX_ROWS:
-        raise HTTPException(
-            status_code=413,
-            detail=f"The CSV exceeds the {MAX_ROWS:,}-row limit.",
-        )
+        raise HTTPException(status_code=413, detail=f"The CSV exceeds the {MAX_ROWS:,}-row limit.")
     if frame.columns.duplicated().any():
         raise HTTPException(status_code=422, detail="The CSV contains duplicate column names.")
 
-    required = {"assigned_treatment", "converted"}
-    missing = required - set(frame.columns)
-    if missing:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Missing required columns: {', '.join(sorted(missing))}.",
-        )
-    unexpected = set(frame.columns) - ALLOWED_COLUMNS
-    if unexpected:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Unsupported columns: " + ", ".join(sorted(unexpected))
-                + ". Accepted columns are assigned_treatment, converted, "
-                "and optional exposed_treatment."
-            ),
-        )
-
-    for column in ("assigned_treatment", "exposed_treatment"):
-        if column in frame:
-            numeric = pd.to_numeric(frame[column], errors="coerce")
-            if numeric.isna().any() or not numeric.isin([0, 1]).all():
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Column '{column}' must contain only 0/1 values with no missing values.",
-                )
-            frame[column] = numeric.astype(int)
+    is_multi_arm = "assigned_arm" in frame.columns
+    if is_multi_arm:
+        if "assigned_treatment" in frame.columns or "exposed_treatment" in frame.columns:
+            raise HTTPException(status_code=422, detail="Use either assigned_arm/exposed_arm or assigned_treatment/exposed_treatment; do not mix schemas.")
+        missing = {"assigned_arm", "converted"} - set(frame.columns)
+        if missing:
+            raise HTTPException(status_code=422, detail=f"Missing required columns: {', '.join(sorted(missing))}.")
+        unexpected = set(frame.columns) - MULTI_ARM_COLUMNS
+        if unexpected:
+            raise HTTPException(status_code=422, detail="Unsupported multi-arm columns: " + ", ".join(sorted(unexpected)) + ". Accepted columns are assigned_arm, converted, and optional exposed_arm.")
+        labels = frame["assigned_arm"]
+        if labels.isna().any():
+            raise HTTPException(status_code=422, detail="Column 'assigned_arm' must not contain missing labels.")
+        frame["assigned_arm"] = labels.astype(str).str.strip()
+        if (frame["assigned_arm"] == "").any():
+            raise HTTPException(status_code=422, detail="Column 'assigned_arm' must not contain blank labels.")
+        if frame["assigned_arm"].nunique() < 3:
+            raise HTTPException(status_code=422, detail="Multi-arm mode requires at least three distinct assigned_arm labels.")
+        if "exposed_arm" in frame.columns:
+            exposure = frame["exposed_arm"]
+            if exposure.isna().any():
+                raise HTTPException(status_code=422, detail="Column 'exposed_arm' must not contain missing labels.")
+            frame["exposed_arm"] = exposure.astype(str).str.strip()
+            if (frame["exposed_arm"] == "").any() or not set(frame["exposed_arm"].unique()).issubset(set(frame["assigned_arm"].unique())):
+                raise HTTPException(status_code=422, detail="Column 'exposed_arm' must contain nonblank labels present in assigned_arm.")
+    else:
+        required = {"assigned_treatment", "converted"}
+        missing = required - set(frame.columns)
+        if missing:
+            raise HTTPException(status_code=422, detail=f"Missing required columns: {', '.join(sorted(missing))}.")
+        unexpected = set(frame.columns) - BINARY_COLUMNS
+        if unexpected:
+            raise HTTPException(status_code=422, detail="Unsupported columns: " + ", ".join(sorted(unexpected)) + ". Accepted columns are assigned_treatment, converted, and optional exposed_treatment.")
+        for column in ("assigned_treatment", "exposed_treatment"):
+            if column in frame:
+                numeric = pd.to_numeric(frame[column], errors="coerce")
+                if numeric.isna().any() or not numeric.isin([0, 1]).all():
+                    raise HTTPException(status_code=422, detail=f"Column '{column}' must contain only 0/1 values with no missing values.")
+                frame[column] = numeric.astype(int)
+        if not (frame["assigned_treatment"] == 0).any() or not (frame["assigned_treatment"] == 1).any():
+            raise HTTPException(status_code=422, detail="Both control (0) and treatment (1) assignments must be present.")
 
     outcome = pd.to_numeric(frame["converted"], errors="coerce")
     invalid_text = frame["converted"].notna() & outcome.isna()
     if invalid_text.any() or not outcome.dropna().isin([0, 1]).all():
-        raise HTTPException(
-            status_code=422,
-            detail="Column 'converted' must contain only 0/1 values or blank values for missing outcomes.",
-        )
+        raise HTTPException(status_code=422, detail="Column 'converted' must contain only 0/1 values or blank values for missing outcomes.")
     frame["converted"] = outcome
-
-    if not (frame["assigned_treatment"] == 0).any() or not (frame["assigned_treatment"] == 1).any():
-        raise HTTPException(
-            status_code=422,
-            detail="Both control (0) and treatment (1) assignments must be present.",
-        )
+    return "multi_arm" if is_multi_arm else "binary"
 
 
 @app.get("/api/health")
@@ -126,6 +133,9 @@ async def audit_csv(
     alpha: float = Query(0.05, gt=0, lt=1),
     control_missing_conversion_rate: float | None = Query(default=None, ge=0, le=1),
     treatment_missing_conversion_rate: float | None = Query(default=None, ge=0, le=1),
+    control_arm: str | None = Query(default=None),
+    expected_arm_allocation: str | None = Query(default=None),
+    missing_conversion_rates: str | None = Query(default=None),
 ) -> JSONResponse:
     if not math.isfinite(alpha) or not 0 < alpha < 1:
         raise HTTPException(status_code=422, detail="alpha must be finite and between 0 and 1 (exclusive).")
@@ -174,13 +184,44 @@ async def audit_csv(
     except (pd.errors.ParserError, UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}") from exc
 
-    _validate_frame(frame)
+    schema_mode = _validate_frame(frame)
     try:
-        report = audit_experiment(
-            frame,
-            expected_allocation_ratio=expected_allocation_ratio,
-            alpha=alpha,
-        )
+        if schema_mode == "multi_arm":
+            if control_arm is None or not control_arm.strip():
+                raise HTTPException(status_code=422, detail="Provide control_arm when using assigned_arm multi-arm data.")
+            if sensitivity_requested:
+                raise HTTPException(status_code=422, detail="Use missing_conversion_rates JSON for multi-arm sensitivity, not the two-arm rate parameters.")
+            if expected_allocation_ratio != 0.5:
+                raise HTTPException(status_code=422, detail="Use expected_arm_allocation JSON for multi-arm allocation; expected_allocation_ratio is only for binary mode.")
+            try:
+                allocation_map = json.loads(expected_arm_allocation) if expected_arm_allocation else None
+                missing_rates_map = json.loads(missing_conversion_rates) if missing_conversion_rates else None
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=422, detail=f"Multi-arm JSON parameter is invalid: {exc.msg}.") from exc
+            if expected_arm_allocation is not None and not isinstance(allocation_map, dict):
+                raise HTTPException(status_code=422, detail="expected_arm_allocation must be a JSON object mapping each arm label to its planned proportion.")
+            if missing_conversion_rates is not None and not isinstance(missing_rates_map, dict):
+                raise HTTPException(status_code=422, detail="missing_conversion_rates must be a JSON object mapping each arm label to a probability between 0 and 1.")
+            report = audit_multi_arm_experiment(
+                frame,
+                control_arm=control_arm.strip(),
+                alpha=alpha,
+                expected_arm_allocation=allocation_map,
+            )
+            if missing_rates_map is not None:
+                report["multi_arm_analysis"]["sensitivity_analysis"] = run_multi_arm_mnar_sensitivity(
+                    frame,
+                    control_arm=control_arm.strip(),
+                    missing_conversion_rates=missing_rates_map,
+                )
+        else:
+            if control_arm is not None or expected_arm_allocation is not None or missing_conversion_rates is not None:
+                raise HTTPException(status_code=422, detail="Multi-arm query parameters require an assigned_arm CSV.")
+            report = audit_experiment(
+                frame,
+                expected_allocation_ratio=expected_allocation_ratio,
+                alpha=alpha,
+            )
         if sensitivity_requested:
             # Explicit user-supplied assumptions are required; the API never
             # silently imputes missing binary outcomes or chooses defaults.
