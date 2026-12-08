@@ -10,6 +10,62 @@ export type Finding = {
   p_value: number | null;
 };
 
+export type SensitivityScenario = {
+  method: string;
+  assumptions: {
+    control_missing_conversion_rate: number;
+    treatment_missing_conversion_rate: number;
+  };
+  control: {
+    assigned_n: number;
+    observed_n: number;
+    missing_n: number;
+    observed_conversions: number;
+    observed_conversion_rate: number | null;
+    sensitivity_adjusted_conversion_rate: number;
+  };
+  treatment: {
+    assigned_n: number;
+    observed_n: number;
+    missing_n: number;
+    observed_conversions: number;
+    observed_conversion_rate: number | null;
+    sensitivity_adjusted_conversion_rate: number;
+  };
+  risk_difference: number;
+  interpretation: string;
+  inference_note: string;
+};
+
+export type TippingPoint = {
+  status:
+    | 'tipping_point_exists'
+    | 'no_tipping_point_effect_always_positive'
+    | 'no_tipping_point_effect_always_negative'
+    | 'no_treatment_missing_outcomes';
+  assumed_control_missing_conversion_rate?: number;
+  treatment_missing_conversion_rate_at_zero_effect: number | null;
+  control_adjusted_conversion_rate?: number;
+  minimum_possible_effect?: number;
+  maximum_possible_effect?: number;
+  interpretation?: string;
+};
+
+export type SensitivityAnalysis = {
+  assumption_scenario: SensitivityScenario;
+  tipping_point: TippingPoint;
+  grid: {
+    method: string;
+    scenario_count: number;
+    scenarios: Array<{
+      control_missing_conversion_rate: number;
+      treatment_missing_conversion_rate: number;
+      risk_difference: number;
+    }>;
+    tipping_points: TippingPoint[];
+  };
+};
+
 export type AuditReport = {
   file_name: string;
   rows_received: number;
@@ -48,5 +104,6 @@ export type AuditReport = {
     control_missing_n: number;
     treatment_missing_n: number;
   };
+  sensitivity_analysis?: SensitivityAnalysis;
   privacy: string;
 };
