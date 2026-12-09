@@ -11,6 +11,8 @@ from scipy.stats import chi2_contingency, fisher_exact
 from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.proportion import confint_proportions_2indep, proportions_ztest
 
+from src.statistics.design_aware import stratified_multi_arm_inference
+
 
 def _validate(data: pd.DataFrame, arm_column: str, outcome_column: str) -> tuple[list[str], dict[str, dict[str, Any]]]:
     if not isinstance(data, pd.DataFrame):
@@ -62,59 +64,83 @@ def run_multi_arm_inference(
     alpha: float = 0.05,
     arm_column: str = "assigned_arm",
     outcome_column: str = "converted",
+    allocation_design: str = "independent",
+    strata_column: str = "stratum",
 ) -> dict[str, Any]:
-    """Run an omnibus Pearson chi-square test and multiplicity-adjusted contrasts.
+    """Run pooled or design-aware omnibus and multiplicity-adjusted contrasts.
 
-    The primary contrast family is every non-control arm versus the selected
-    control. A second, explicitly secondary family includes all unordered pairs.
-    Complete-case outcomes are used for tests and confidence intervals; assigned
-    denominators and missing-outcome bounds are retained in the report.
+    Stratified modes standardize arm rates over the assigned-population stratum
+    distribution. Pairwise p-values use CMH score tests; risk-difference CIs use
+    a separate stratified Wald variance estimate. The omnibus stratified test
+    is a Wald test using the covariance induced by the shared control arm.
     """
     if not math.isfinite(alpha) or not 0 < alpha < 1:
         raise ValueError("alpha must be finite and between 0 and 1 (exclusive).")
+    supported = {"independent", "fixed_size", "stratified_independent", "blocked_fixed_size"}
+    if allocation_design not in supported:
+        raise ValueError(f"allocation_design must be one of {sorted(supported)}.")
     arms, summaries = _validate(data, arm_column, outcome_column)
     if control_arm not in arms:
         raise ValueError(f"control_arm {control_arm!r} was not found in {arm_column}.")
+    is_stratified = allocation_design in {"stratified_independent", "blocked_fixed_size"}
+    design_result = None
+    if is_stratified:
+        design_result = stratified_multi_arm_inference(
+            data, arms, control_arm, alpha=alpha, arm_column=arm_column,
+            outcome_column=outcome_column, strata_column=strata_column,
+        )
 
     labels = data[arm_column].astype(str).str.strip()
     outcome = pd.to_numeric(data[outcome_column], errors="coerce")
-    contingency = []
-    for arm in arms:
-        values = outcome.loc[labels == arm].dropna()
-        successes = int(values.sum())
-        contingency.append([successes, int(len(values) - successes)])
-    contingency_array = np.asarray(contingency, dtype=int)
-    if np.any(contingency_array.sum(axis=0) == 0):
-        # If every observed outcome is identical, there is no arm/outcome
-        # variation to test; return a transparent degenerate result.
-        chi2, omnibus_p, dof = 0.0, 1.0, len(arms) - 1
-        expected = np.zeros_like(contingency_array, dtype=float)
-        expected[:, 0] = contingency_array.sum(axis=1)
-        sparse = True
-        omnibus_method = "degenerate_no_outcome_variation"
-        caution = "No variation in the observed binary outcome; the omnibus association test is not informative."
+    if design_result is not None:
+        omnibus = design_result["omnibus"]
     else:
-        chi2, omnibus_p, dof, expected = chi2_contingency(contingency_array, correction=False)
-        sparse = bool((expected < 5).any())
-        omnibus_method = "pearson_chi_square_independence"
-        caution = (
-            "At least one expected cell count is below five; interpret the asymptotic omnibus p-value cautiously."
-            if sparse else "All expected cell counts are at least five."
-        )
-    omnibus = {
-        "method": omnibus_method,
-        "statistic": float(chi2),
-        "p_value": float(omnibus_p),
-        "degrees_of_freedom": int(dof),
-        "significant": bool(omnibus_p < alpha),
-        "expected_cell_counts": expected.tolist(),
-        "minimum_expected_cell_count": float(expected.min()),
-        "sparse_expected_cells": sparse,
-        "caution": caution,
-    }
+        contingency = []
+        for arm in arms:
+            values = outcome.loc[labels == arm].dropna()
+            successes = int(values.sum())
+            contingency.append([successes, int(len(values) - successes)])
+        contingency_array = np.asarray(contingency, dtype=int)
+        if np.any(contingency_array.sum(axis=0) == 0):
+            chi2_stat, omnibus_p, dof = 0.0, 1.0, len(arms) - 1
+            expected = np.zeros_like(contingency_array, dtype=float)
+            expected[:, 0] = contingency_array.sum(axis=1)
+            sparse = True
+            omnibus_method = "degenerate_no_outcome_variation"
+            caution = "No variation in the observed binary outcome; the omnibus association test is not informative."
+        else:
+            chi2_stat, omnibus_p, dof, expected = chi2_contingency(contingency_array, correction=False)
+            sparse = bool((expected < 5).any())
+            omnibus_method = "pearson_chi_square_independence"
+            caution = (
+                "At least one expected cell count is below five; interpret the asymptotic omnibus p-value cautiously."
+                if sparse else "All expected cell counts are at least five."
+            )
+        omnibus = {
+            "method": omnibus_method,
+            "statistic": float(chi2_stat),
+            "p_value": float(omnibus_p),
+            "degrees_of_freedom": int(dof),
+            "significant": bool(omnibus_p < alpha),
+            "expected_cell_counts": expected.tolist(),
+            "minimum_expected_cell_count": float(expected.min()),
+            "sparse_expected_cells": sparse,
+            "caution": caution,
+        }
 
     def contrast(left: str, right: str) -> dict[str, Any]:
-        # Risk difference is first arm minus second arm.
+        if design_result is not None:
+            result = dict(design_result["contrasts"][(left, right)])
+            left_stats, right_stats = summaries[left], summaries[right]
+            result.update({
+                "risk_difference_label": f"{left} minus {right}",
+                "arm_a_observed_n": left_stats["observed_n"],
+                "arm_b_observed_n": right_stats["observed_n"],
+                "arm_a_conversions": left_stats["conversions"],
+                "arm_b_conversions": right_stats["conversions"],
+            })
+            return result
+
         left_stats, right_stats = summaries[left], summaries[right]
         x1, n1 = left_stats["conversions"], left_stats["observed_n"]
         x0, n0 = right_stats["conversions"], right_stats["observed_n"]
@@ -151,6 +177,7 @@ def run_multi_arm_inference(
             "ci_high": float(ci_high),
             "p_value": p_value,
             "test_method": method,
+            "confidence_interval_method": "newcombe_score_interval",
             "missing_outcome_bounds": {"lower": float(lower), "upper": float(upper)},
         }
 
@@ -168,10 +195,14 @@ def run_multi_arm_inference(
         item["significant_after_holm"] = bool(adjusted < alpha)
         item["comparison_family"] = "all_pairwise_secondary"
 
+    standardized_rates = (
+        design_result["standardized_rates"] if design_result is not None
+        else {arm: summaries[arm]["conversion_rate"] for arm in arms}
+    )
+    control_rate_for_lift = standardized_rates[control_arm]
     arm_results = []
-    control_rate = summaries[control_arm]["conversion_rate"]
     for arm in arms:
-        item = {"arm": arm, **summaries[arm]}
+        item = {"arm": arm, **summaries[arm], "standardized_conversion_rate": float(standardized_rates[arm])}
         if arm == control_arm:
             item.update({"risk_difference_vs_control": 0.0, "ci_low_vs_control": 0.0, "ci_high_vs_control": 0.0, "p_value_vs_control": 1.0, "holm_adjusted_p_value_vs_control": 1.0})
         else:
@@ -184,13 +215,11 @@ def run_multi_arm_inference(
                 "holm_adjusted_p_value_vs_control": comp["holm_adjusted_p_value"],
             })
         item["relative_lift_vs_control"] = (
-            float(item["conversion_rate"] / control_rate - 1) if control_rate > 0 else None
+            float(standardized_rates[arm] / control_rate_for_lift - 1) if control_rate_for_lift > 0 else None
         )
         arm_results.append(item)
 
-    missing_table = []
-    for arm in arms:
-        missing_table.append([summaries[arm]["missing_n"], summaries[arm]["observed_n"]])
+    missing_table = [[summaries[arm]["missing_n"], summaries[arm]["observed_n"]] for arm in arms]
     missing_rates = [summaries[a]["missing_rate"] for a in arms]
     missing_table_array = np.asarray(missing_table, dtype=int)
     if missing_table_array[:, 0].sum() == 0:
@@ -214,11 +243,38 @@ def run_multi_arm_inference(
         "sparse_expected_cells": sparse_missing_expected,
     }
 
-    return {
+    if allocation_design == "stratified_independent":
+        inference_note = (
+            "Stratified-independent design: complete-case arm rates are standardized to the assigned-population stratum shares. "
+            "Pairwise p-values use CMH score tests; their confidence intervals use a separate weighted risk-difference Wald variance. "
+            "The global test is a covariance-aware Wald test that accounts for the shared control arm. CMH pairwise tests target no within-stratum arm/outcome association; their null is not generally identical to a zero weighted average effect when effects are heterogeneous."
+        )
+    elif allocation_design == "blocked_fixed_size":
+        inference_note = (
+            "Blocked fixed-size design: complete-case arm rates are standardized to the assigned-population block shares. "
+            "Pairwise p-values use CMH conditional score tests. Confidence intervals use a stratified Neyman variance estimate; "
+            "the unidentifiable treatment-effect variance term is omitted, making this variance conservative under the stated design. "
+            "The global test is a covariance-aware Wald test that accounts for the shared control arm. CMH pairwise tests target no within-block arm/outcome association; their null is not generally identical to a zero weighted average effect when effects are heterogeneous."
+        )
+    else:
+        inference_note = (
+            "Complete-case proportions and tests use observed outcomes only and are grouped by assigned arm. "
+            "The pooled analysis does not make a stratum adjustment; fixed-size allocation affects the assignment-count diagnostic, not the pooled estimator."
+        )
+    if design_result is not None:
+        if any(item["sparse_expected_cells"] for item in control_comparisons):
+            inference_note += " At least one planned pairwise within-stratum expected 2x2 cell is below five; interpret CMH p-values cautiously."
+        inference_note += " The pairwise MNAR sensitivity scenarios, when requested, remain pooled arm-level point estimates and are not stratified-adjusted inference."
+
+    result = {
         "arm_column": arm_column,
         "outcome_column": outcome_column,
         "control_arm": control_arm,
         "alpha": float(alpha),
+        "allocation_design": allocation_design,
+        "strata_column": strata_column if is_stratified else None,
+        "standardization_weights": design_result["standardization_weights"] if design_result is not None else None,
+        "stratum_details": design_result["stratum_details"] if design_result is not None else None,
         "arms": arm_results,
         "omnibus": omnibus,
         "planned_control_comparisons": control_comparisons,
@@ -228,12 +284,9 @@ def run_multi_arm_inference(
             "The omnibus test evaluates whether conversion proportions differ across any assigned arms. "
             "Pairwise tests identify which contrasts differ, with Holm correction applied within each reported family."
         ),
-        "inference_note": (
-            "Complete-case proportions and tests use observed outcomes only. Assigned-arm denominators and "
-            "worst-/best-case missing-outcome bounds are reported separately. Results depend on the randomization design."
-        ),
+        "inference_note": inference_note,
     }
-
+    return result
 
 def run_multi_arm_mnar_sensitivity(
     data: pd.DataFrame,

@@ -47,3 +47,11 @@ Use only after retaining the supporting artifacts, and do not add performance cl
 - Do not say the allocation or exposure diagnostic passed on Hillstrom when its required design/exposure data were absent.
 - Do not report benchmark metrics until the full configured run has been executed and its metadata and raw outputs retained.
 - Do not interpret an audit status as an automatic ship/no-ship decision.
+
+## Design-aware inference capability
+
+For stratified-independent and blocked-fixed-size experiments, the platform estimates stratum-standardized risk differences using assigned-population stratum weights, CMH pairwise score tests, stratified Wald intervals, and a covariance-aware global multi-arm test. The implementation rejects missing arm-by-stratum support rather than silently changing the target population. Pooled arm-level MNAR scenarios remain explicitly separate from this design-adjusted inference.
+
+## Limits of design-aware inference
+
+When arm-by-stratum support is inadequate, the audit reports `design_inference_status=not_estimable`, preserves allocation diagnostics, and labels pooled fallback summaries as context only. Do not present those pooled estimates as design-adjusted inference. Keep the limitations visible in demonstrations and portfolio claims.

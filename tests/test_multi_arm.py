@@ -168,6 +168,8 @@ def test_blocked_fixed_size_checks_exact_counts_inside_each_block():
     )
     assert changed["allocation_diagnostic"]["status"] == "detected"
     assert changed["allocation_diagnostic"]["mismatched_blocks"] == ["East"]
+    assert changed["multi_arm_analysis"]["design_inference_status"] == "not_estimable"
+    assert "not a substitute for design-adjusted inference" in changed["multi_arm_analysis"]["inference_note"]
 
 
 def test_stratified_design_requires_stratum_column_and_known_design():
