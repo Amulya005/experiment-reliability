@@ -46,3 +46,16 @@ frontend/dist/
 
 # Reproducible analysis outputs generated locally or by CI
 reports/generated/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+# Local backup files - preserve locally, never commit
+.phase3-backup-*/
+README.pre-phase3-backup.md
+frontend/src/App.tsx.pre-vite-proxy-*
+src/auditing/diagnostics.py.pre-*
+tests/test_scenarios_and_audit.py.pre-*
+# Local MNAR integration notes and smoke-test data
+/README-APPLY.md
+/smoke-test.csv
