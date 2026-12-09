@@ -42,3 +42,14 @@ Values in both JSON objects are proportions, not percentages. Exact keys must ma
 ## Hillstrom-specific notes
 
 The existing Hillstrom CSV has three groups (`No E-Mail`, `Mens E-Mail`, `Womens E-Mail`) and a binary `conversion` outcome. The reproduction command maps `segment` to `assigned_arm` and `conversion` to `converted` and runs all three arms in one analysis. Its equal one-third allocation diagnostic is an explicit analyst assumption and should be checked against the source experiment protocol. The source contains no separate observed exposure field.
+
+## Randomization-design-aware allocation checks
+
+The API accepts `allocation_design` with four options for both binary two-arm and categorical multi-arm uploads:
+
+- `independent` (default): exact binomial test for two-arm input; Pearson multinomial goodness-of-fit for multi-arm input.
+- `fixed_size`: exact total planned-count comparison; no p-value is computed.
+- `stratified_independent`: requires a nonblank `stratum` CSV column; two-arm exact binomial p-values are combined with Fisher's method, while multi-arm Pearson statistics and degrees of freedom are summed across strata.
+- `blocked_fixed_size`: requires a nonblank `stratum` block column and compares exact planned counts within each block; no p-value is computed.
+
+For two-arm input, `expected_allocation_ratio` supplies the planned treatment share. For multi-arm input, use an explicit `expected_arm_allocation` map. Fixed-size planned counts use documented largest-remainder apportionment from the supplied shares; verify that this convention matches the actual assignment protocol. These checks are not suitable for clustered, covariate-adaptive, rerandomized, unequal-probability, or time-varying designs without a dedicated method. See [randomization_designs.md](randomization_designs.md).

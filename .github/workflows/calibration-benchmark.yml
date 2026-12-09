@@ -1,0 +1,49 @@
+name: Statistical calibration benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: Monte Carlo repetitions per scenario
+        required: true
+        default: "500"
+        type: string
+      seed:
+        description: Reproducibility seed
+        required: true
+        default: "20261209"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  calibration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements-core.txt
+      - name: Run calibration benchmark
+        env:
+          BENCHMARK_REPETITIONS: ${{ inputs.repetitions }}
+          BENCHMARK_SEED: ${{ inputs.seed }}
+        run: |
+          python -m src.evaluation.calibration_benchmark \
+            --repetitions "$BENCHMARK_REPETITIONS" \
+            --sample-sizes 1200 6000 \
+            --baselines 0.01 0.10 \
+            --seed "$BENCHMARK_SEED" \
+            --output-dir reports/generated/calibration
+      - name: Add report to workflow summary
+        run: cat reports/generated/calibration/calibration_benchmark_report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload benchmark artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: statistical-calibration-benchmark
+          path: reports/generated/calibration/
+          if-no-files-found: error

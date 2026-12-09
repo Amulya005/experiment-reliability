@@ -24,8 +24,8 @@ from src.statistics.missingness_sensitivity import (
 APP_VERSION = "0.3.0"
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 MAX_ROWS = int(os.getenv("MAX_CSV_ROWS", "250000"))
-BINARY_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment"}
-MULTI_ARM_COLUMNS = {"assigned_arm", "converted", "exposed_arm"}
+BINARY_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment", "stratum"}
+MULTI_ARM_COLUMNS = {"assigned_arm", "converted", "exposed_arm", "stratum"}
 
 app = FastAPI(
     title="Experiment Reliability API",
@@ -80,7 +80,7 @@ def _validate_frame(frame: pd.DataFrame) -> str:
             raise HTTPException(status_code=422, detail=f"Missing required columns: {', '.join(sorted(missing))}.")
         unexpected = set(frame.columns) - MULTI_ARM_COLUMNS
         if unexpected:
-            raise HTTPException(status_code=422, detail="Unsupported multi-arm columns: " + ", ".join(sorted(unexpected)) + ". Accepted columns are assigned_arm, converted, and optional exposed_arm.")
+            raise HTTPException(status_code=422, detail="Unsupported multi-arm columns: " + ", ".join(sorted(unexpected)) + ". Accepted columns are assigned_arm, converted, and optional exposed_arm/stratum.")
         labels = frame["assigned_arm"]
         if labels.isna().any():
             raise HTTPException(status_code=422, detail="Column 'assigned_arm' must not contain missing labels.")
@@ -96,6 +96,13 @@ def _validate_frame(frame: pd.DataFrame) -> str:
             frame["exposed_arm"] = exposure.astype(str).str.strip()
             if (frame["exposed_arm"] == "").any():
                 raise HTTPException(status_code=422, detail="Column 'exposed_arm' must contain nonblank observed delivery labels.")
+        if "stratum" in frame.columns:
+            strata = frame["stratum"]
+            if strata.isna().any():
+                raise HTTPException(status_code=422, detail="Column 'stratum' must not contain missing labels.")
+            frame["stratum"] = strata.astype(str).str.strip()
+            if (frame["stratum"] == "").any():
+                raise HTTPException(status_code=422, detail="Column 'stratum' must contain nonblank labels.")
     else:
         required = {"assigned_treatment", "converted"}
         missing = required - set(frame.columns)
@@ -103,13 +110,20 @@ def _validate_frame(frame: pd.DataFrame) -> str:
             raise HTTPException(status_code=422, detail=f"Missing required columns: {', '.join(sorted(missing))}.")
         unexpected = set(frame.columns) - BINARY_COLUMNS
         if unexpected:
-            raise HTTPException(status_code=422, detail="Unsupported columns: " + ", ".join(sorted(unexpected)) + ". Accepted columns are assigned_treatment, converted, and optional exposed_treatment.")
+            raise HTTPException(status_code=422, detail="Unsupported columns: " + ", ".join(sorted(unexpected)) + ". Accepted columns are assigned_treatment, converted, and optional exposed_treatment/stratum.")
         for column in ("assigned_treatment", "exposed_treatment"):
             if column in frame:
                 numeric = pd.to_numeric(frame[column], errors="coerce")
                 if numeric.isna().any() or not numeric.isin([0, 1]).all():
                     raise HTTPException(status_code=422, detail=f"Column '{column}' must contain only 0/1 values with no missing values.")
                 frame[column] = numeric.astype(int)
+        if "stratum" in frame.columns:
+            strata = frame["stratum"]
+            if strata.isna().any():
+                raise HTTPException(status_code=422, detail="Column 'stratum' must not contain missing labels.")
+            frame["stratum"] = strata.astype(str).str.strip()
+            if (frame["stratum"] == "").any():
+                raise HTTPException(status_code=422, detail="Column 'stratum' must contain nonblank labels.")
         if not (frame["assigned_treatment"] == 0).any() or not (frame["assigned_treatment"] == 1).any():
             raise HTTPException(status_code=422, detail="Both control (0) and treatment (1) assignments must be present.")
 
@@ -136,6 +150,7 @@ async def audit_csv(
     control_arm: str | None = Query(default=None),
     expected_arm_allocation: str | None = Query(default=None),
     missing_conversion_rates: str | None = Query(default=None),
+    allocation_design: str = Query(default="independent"),
 ) -> JSONResponse:
     if not math.isfinite(alpha) or not 0 < alpha < 1:
         raise HTTPException(status_code=422, detail="alpha must be finite and between 0 and 1 (exclusive).")
@@ -207,6 +222,7 @@ async def audit_csv(
                 control_arm=control_arm.strip(),
                 alpha=alpha,
                 expected_arm_allocation=allocation_map,
+                allocation_design=allocation_design,
             )
             if missing_rates_map is not None:
                 report["multi_arm_analysis"]["sensitivity_analysis"] = run_multi_arm_mnar_sensitivity(
@@ -221,6 +237,7 @@ async def audit_csv(
                 frame,
                 expected_allocation_ratio=expected_allocation_ratio,
                 alpha=alpha,
+                allocation_design=allocation_design,
             )
         if sensitivity_requested:
             # Explicit user-supplied assumptions are required; the API never

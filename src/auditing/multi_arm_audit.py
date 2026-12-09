@@ -5,7 +5,7 @@ import math
 from typing import Any
 
 import pandas as pd
-from scipy.stats import chisquare
+from scipy.stats import chi2, chisquare
 
 from src.statistics.multi_arm import run_multi_arm_inference
 
@@ -18,6 +18,8 @@ def audit_multi_arm_experiment(
     arm_column: str = "assigned_arm",
     outcome_column: str = "converted",
     exposure_column: str = "exposed_arm",
+    allocation_design: str = "independent",
+    strata_column: str = "stratum",
 ) -> dict[str, Any]:
     analysis = run_multi_arm_inference(data, control_arm, alpha, arm_column, outcome_column)
     labels = data[arm_column].astype(str).str.strip()
@@ -32,9 +34,46 @@ def audit_multi_arm_experiment(
             "p_value": p_value,
         })
 
+    supported_designs = {"independent", "fixed_size", "stratified_independent", "blocked_fixed_size"}
+    if allocation_design not in supported_designs:
+        raise ValueError(f"allocation_design must be one of {sorted(supported_designs)}.")
+    uses_strata = allocation_design in {"stratified_independent", "blocked_fixed_size"}
+    strata = None
+    if uses_strata:
+        if strata_column not in data.columns:
+            raise ValueError(f"allocation_design={allocation_design!r} requires a {strata_column!r} column.")
+        raw_strata = data[strata_column]
+        if raw_strata.isna().any():
+            raise ValueError(f"{strata_column} must not contain missing values for {allocation_design}.")
+        strata = raw_strata.astype(str).str.strip()
+        if (strata == "").any():
+            raise ValueError(f"{strata_column} must not contain blank values for {allocation_design}.")
+
+    def apportion(total: int, shares: dict[str, float]) -> dict[str, int]:
+        raw = {arm: total * shares[arm] for arm in arms}
+        counts = {arm: math.floor(raw[arm]) for arm in arms}
+        remainder = total - sum(counts.values())
+        order = sorted(arms, key=lambda arm: (-(raw[arm] - counts[arm]), arms.index(arm)))
+        for arm in order[:remainder]:
+            counts[arm] += 1
+        return counts
+
     if expected_arm_allocation is None:
-        allocation = {"status": "not_run", "expected_proportions": None, "observed_counts": data[arm_column].value_counts().to_dict(), "p_value": None}
-        add("SAMPLE_RATIO_MISMATCH", "not_run", "info", "Expected allocation proportions were not supplied.", "A multi-category allocation check requires the planned share for every arm.", "An allocation discrepancy can indicate assignment, eligibility, or logging defects.", "Supply the pre-specified allocation proportion for each assigned arm.")
+        allocation = {
+            "design": allocation_design,
+            "method": None,
+            "status": "not_run",
+            "expected_proportions": None,
+            "observed_counts": data[arm_column].value_counts().to_dict(),
+            "p_value": None,
+        }
+        add(
+            "SAMPLE_RATIO_MISMATCH", "not_run", "info",
+            f"Expected allocation proportions were not supplied for the {allocation_design} design.",
+            "The allocation diagnostic requires the pre-specified assignment shares; the test is not inferred from observed counts.",
+            "An allocation discrepancy can indicate assignment, eligibility, or logging defects, but the appropriate check depends on the randomization design.",
+            "Supply the pre-specified allocation proportions and select the actual randomization design.",
+        )
     else:
         if set(expected_arm_allocation) != set(arms):
             raise ValueError("expected_arm_allocation must contain exactly the observed arm labels.")
@@ -42,30 +81,108 @@ def audit_multi_arm_experiment(
         total_proportion = sum(proportions.values())
         if any(not math.isfinite(v) or v <= 0 or v >= 1 for v in proportions.values()) or not math.isclose(total_proportion, 1.0, rel_tol=0, abs_tol=1e-6):
             raise ValueError("Expected arm allocation proportions must be positive and sum to 1.")
-        # Remove harmless rounding drift so scipy receives expected counts
-        # whose total exactly matches the observed number of assignments.
         proportions = {arm: value / total_proportion for arm, value in proportions.items()}
         observed = labels.value_counts().reindex(arms, fill_value=0)
-        expected = [len(data) * proportions[arm] for arm in arms]
-        statistic, p_value = chisquare(observed.to_numpy(), f_exp=expected)
-        detected = bool(p_value < alpha)
-        sparse_expected = bool(any(value < 5 for value in expected))
+        p_value = None
+        statistic = None
+        degrees_of_freedom = None
+        sparse_expected = False
+        expected_counts: dict[str, Any]
+        details: dict[str, Any] = {}
+        if allocation_design == "independent":
+            expected = [len(data) * proportions[arm] for arm in arms]
+            statistic, p_value = chisquare(observed.to_numpy(), f_exp=expected)
+            sparse_expected = bool(any(value < 5 for value in expected))
+            expected_counts = {arm: float(len(data) * proportions[arm]) for arm in arms}
+            method = "pearson_multinomial_goodness_of_fit"
+            degrees_of_freedom = len(arms) - 1
+            caution = "At least one planned expected arm count is below five; interpret the asymptotic allocation p-value cautiously." if sparse_expected else "All planned expected arm counts are at least five."
+            detected = bool(p_value < alpha)
+            evidence = "; ".join(
+                f"{arm}: {int(observed[arm])}/{len(data)} observed vs {proportions[arm]:.2%} expected"
+                for arm in arms
+            )
+        elif allocation_design == "fixed_size":
+            expected_counts = apportion(len(data), proportions)
+            mismatches = {arm: int(observed[arm]) - expected_counts[arm] for arm in arms}
+            detected = any(value != 0 for value in mismatches.values())
+            method = "exact_fixed_size_count_check"
+            caution = "Exact planned-count comparison for fixed-size assignment; no stochastic p-value is computed."
+            details = {"count_differences": mismatches}
+            evidence = "; ".join(
+                f"{arm}: {int(observed[arm])} observed vs {expected_counts[arm]} planned"
+                for arm in arms
+            )
+        elif allocation_design == "stratified_independent":
+            statistic = 0.0
+            degrees_of_freedom = 0
+            sparse_expected_values = []
+            stratum_counts = {}
+            stratum_expected = {}
+            for stratum_value in pd.unique(strata):
+                mask = strata == stratum_value
+                counts = labels.loc[mask].value_counts().reindex(arms, fill_value=0)
+                expected = [int(mask.sum()) * proportions[arm] for arm in arms]
+                stratum_statistic, _ = chisquare(counts.to_numpy(), f_exp=expected)
+                statistic += float(stratum_statistic)
+                degrees_of_freedom += len(arms) - 1
+                sparse_expected_values.extend(value for value in expected if value < 5)
+                stratum_counts[str(stratum_value)] = {arm: int(counts[arm]) for arm in arms}
+                stratum_expected[str(stratum_value)] = {arm: float(int(mask.sum()) * proportions[arm]) for arm in arms}
+            p_value = float(chi2.sf(statistic, degrees_of_freedom))
+            sparse_expected = bool(sparse_expected_values)
+            expected_counts = stratum_expected
+            method = "stratum_conditional_pearson_goodness_of_fit"
+            caution = "At least one stratum-arm expected count is below five; interpret the asymptotic conditional p-value cautiously." if sparse_expected else "All stratum-arm expected counts are at least five."
+            detected = bool(p_value < alpha)
+            details = {"stratum_observed_counts": stratum_counts}
+            evidence = f"Conditional allocation check across {len(stratum_counts)} strata; " + "; ".join(
+                f"{stratum}: {', '.join(f'{arm}={count}' for arm, count in counts.items())}"
+                for stratum, counts in stratum_counts.items()
+            )
+        else:  # blocked_fixed_size
+            stratum_counts = {}
+            stratum_expected = {}
+            mismatch_blocks = []
+            for stratum_value in pd.unique(strata):
+                mask = strata == stratum_value
+                counts = labels.loc[mask].value_counts().reindex(arms, fill_value=0)
+                planned = apportion(int(mask.sum()), proportions)
+                stratum_counts[str(stratum_value)] = {arm: int(counts[arm]) for arm in arms}
+                stratum_expected[str(stratum_value)] = planned
+                if any(int(counts[arm]) != planned[arm] for arm in arms):
+                    mismatch_blocks.append(str(stratum_value))
+            detected = bool(mismatch_blocks)
+            expected_counts = stratum_expected
+            method = "exact_blocked_fixed_size_count_check"
+            caution = "Exact planned-count comparison within each block; no stochastic p-value is computed."
+            details = {"stratum_observed_counts": stratum_counts, "mismatched_blocks": mismatch_blocks}
+            evidence = f"Checked exact planned allocation within {len(stratum_counts)} blocks; mismatched blocks: {mismatch_blocks or 'none'}."
+
         allocation = {
+            "design": allocation_design,
+            "method": method,
             "status": "detected" if detected else "not_detected",
             "expected_proportions": proportions,
             "observed_counts": {arm: int(observed[arm]) for arm in arms},
-            "expected_counts": {arm: float(len(data) * proportions[arm]) for arm in arms},
-            "minimum_expected_count": float(min(expected)),
+            "expected_counts": expected_counts,
             "sparse_expected_counts": sparse_expected,
-            "caution": "At least one planned expected arm count is below five; interpret the asymptotic allocation p-value cautiously." if sparse_expected else "All planned expected arm counts are at least five.",
-            "statistic": float(statistic), "degrees_of_freedom": len(arms) - 1,
-            "p_value": float(p_value),
+            "caution": caution,
+            "statistic": None if statistic is None else float(statistic),
+            "degrees_of_freedom": degrees_of_freedom,
+            "p_value": None if p_value is None else float(p_value),
+            **details,
         }
-        add("SAMPLE_RATIO_MISMATCH", allocation["status"], "high" if detected else "info",
-            "; ".join(f"{arm}: {int(observed[arm])}/{len(data)} observed vs {proportions[arm]:.2%} expected" for arm in arms) + ("; sparse expected counts, p-value is approximate" if sparse_expected else ""),
-            "A Pearson chi-square goodness-of-fit check compared observed arm counts with the supplied planned allocation. " + allocation["caution"],
-            "Allocation discrepancies can signal implementation, eligibility, or logging defects; the test does not diagnose their cause.",
-            "Verify randomization code, eligibility, assignment logging, and whether the test matches the actual blocked or fixed-size design.", float(p_value))
+        if allocation_design == "independent":
+            allocation["minimum_expected_count"] = float(min(expected))
+        add(
+            "SAMPLE_RATIO_MISMATCH", allocation["status"], "high" if detected else "info",
+            evidence,
+            f"Allocation check for design={allocation_design}: {method}. {caution}",
+            "Allocation discrepancies can signal implementation, eligibility, or logging defects; they do not diagnose the cause.",
+            "Verify assignment code, eligibility, and whether the configured check matches the pre-specified randomization design.",
+            None if p_value is None else float(p_value),
+        )
 
     if exposure_column in data.columns:
         raw_exposure = data[exposure_column]

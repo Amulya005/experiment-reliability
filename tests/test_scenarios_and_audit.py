@@ -189,7 +189,7 @@ def test_diagnostic_explanations_match_detection_status():
     assert clean_srm["status"] == "not_detected"
     assert clean_srm["explanation"] == (
         "No statistically significant sample-ratio mismatch was detected under the "
-        "configured Bernoulli allocation assumption."
+        "configured independent Bernoulli assignment assumption."
     )
 
     flagged_srm = next(
@@ -199,7 +199,7 @@ def test_diagnostic_explanations_match_detection_status():
     assert flagged_srm["status"] == "detected"
     assert flagged_srm["explanation"] == (
         "A statistically significant sample-ratio mismatch was detected under the "
-        "configured Bernoulli allocation assumption."
+        "configured independent Bernoulli assignment assumption."
     )
 
     # Exposure: no alert when the observed mismatch rate is within threshold.

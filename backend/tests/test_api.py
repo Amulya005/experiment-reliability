@@ -206,3 +206,38 @@ def test_three_arm_endpoint_accepts_unassigned_exposure_label_and_flags_mismatch
     finding = next(item for item in payload["findings"] if item["id"] == "ASSIGNMENT_EXPOSURE_MISMATCH")
     assert finding["status"] == "detected"
     assert "5/300 records" in finding["evidence"]
+
+def test_two_arm_endpoint_supports_stratified_independent_allocation_diagnostic():
+    rows = ["assigned_treatment,stratum,converted"]
+    for stratum in ("East", "West"):
+        for arm, conversions in ((0, 10), (1, 10)):
+            rows.extend([f"{arm},{stratum},1"] * conversions)
+            rows.extend([f"{arm},{stratum},0"] * 20)
+    response = client.post(
+        "/api/audit?allocation_design=stratified_independent&expected_allocation_ratio=0.5",
+        files={"file": ("binary-stratified.csv", "\n".join(rows) + "\n", "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    srm = next(item for item in response.json()["findings"] if item["id"] == "SRM")
+    assert srm["status"] == "not_detected"
+    assert "2 strata" in srm["evidence"]
+
+
+def test_three_arm_endpoint_supports_stratified_independent_allocation_diagnostic():
+    import urllib.parse
+    rows = ["assigned_arm,stratum,converted"]
+    for stratum in ("East", "West"):
+        for arm, conversions in (("Control", 10), ("Mens", 10), ("Womens", 10)):
+            rows.extend([f"{arm},{stratum},1"] * conversions)
+            rows.extend([f"{arm},{stratum},0"] * 20)
+    allocation = '{"Control":0.3333333333,"Mens":0.3333333333,"Womens":0.3333333334}'
+    params = "control_arm=Control&allocation_design=stratified_independent&expected_arm_allocation=" + urllib.parse.quote(allocation)
+    response = client.post(
+        "/api/audit?" + params,
+        files={"file": ("stratified.csv", "\n".join(rows) + "\n", "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    diagnostic = response.json()["allocation_diagnostic"]
+    assert diagnostic["method"] == "stratum_conditional_pearson_goodness_of_fit"
+    assert diagnostic["degrees_of_freedom"] == 4
+    assert diagnostic["status"] == "not_detected"

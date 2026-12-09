@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pandas as pd
-from scipy.stats import binomtest, fisher_exact
+from scipy.stats import binomtest, combine_pvalues, fisher_exact
 
 
 def _finding(
@@ -37,6 +37,8 @@ def run_diagnostics(
     alpha: float = 0.05,
     exposure_mismatch_threshold: float = 0.01,
     missingness_difference_threshold: float = 0.01,
+    allocation_design: str = "independent",
+    strata_column: str = "stratum",
 ) -> list[dict]:
     """Run SRM, assignment/exposure, and differential-missingness checks.
 
@@ -80,31 +82,106 @@ def run_diagnostics(
     n = len(data)
     treatment_n = int((assignment == 1).sum())
     observed_ratio = treatment_n / n
+    supported_designs = {"independent", "fixed_size", "stratified_independent", "blocked_fixed_size"}
+    if allocation_design not in supported_designs:
+        raise ValueError(f"allocation_design must be one of {sorted(supported_designs)}.")
+    uses_strata = allocation_design in {"stratified_independent", "blocked_fixed_size"}
+    strata = None
+    if uses_strata:
+        if strata_column not in data.columns:
+            raise ValueError(f"allocation_design={allocation_design!r} requires a {strata_column!r} column.")
+        raw_strata = data[strata_column]
+        if raw_strata.isna().any():
+            raise ValueError(f"{strata_column} must not contain missing values for {allocation_design}.")
+        strata = raw_strata.astype(str).str.strip()
+        if (strata == "").any():
+            raise ValueError(f"{strata_column} must not contain blank values for {allocation_design}.")
 
-    srm_p = binomtest(
-        treatment_n,
-        n=n,
-        p=expected_allocation_ratio,
-        alternative="two-sided",
-    ).pvalue
-    srm_detected = bool(srm_p < alpha)
+    def planned_binary_counts(total: int) -> dict[int, int]:
+        shares = {0: 1 - expected_allocation_ratio, 1: expected_allocation_ratio}
+        raw = {arm: total * shares[arm] for arm in (0, 1)}
+        counts = {arm: int(raw[arm] // 1) for arm in (0, 1)}
+        remainder = total - sum(counts.values())
+        # Stable ties go to control (0), then treatment (1).
+        order = sorted((0, 1), key=lambda arm: (-(raw[arm] - counts[arm]), arm))
+        for arm in order[:remainder]:
+            counts[arm] += 1
+        return counts
+
+    p_value = None
+    statistic = None
+    method = allocation_design
+    if allocation_design == "independent":
+        p_value = float(binomtest(
+            treatment_n, n=n, p=expected_allocation_ratio, alternative="two-sided"
+        ).pvalue)
+        detected = bool(p_value < alpha)
+        evidence = f"Treatment assignment ratio was {observed_ratio:.4%} ({treatment_n}/{n}); expected {expected_allocation_ratio:.4%}; exact binomial p={p_value:.6g}."
+        explanation = (
+            "A statistically significant sample-ratio mismatch was detected under the configured independent Bernoulli assignment assumption."
+            if detected else
+            "No statistically significant sample-ratio mismatch was detected under the configured independent Bernoulli assignment assumption."
+        )
+        recommendation = "Verify eligibility, assignment logging, and that independent Bernoulli assignment matches the pre-specified randomization protocol."
+    elif allocation_design == "fixed_size":
+        planned = planned_binary_counts(n)
+        observed = {0: int((assignment == 0).sum()), 1: treatment_n}
+        differences = {arm: observed[arm] - planned[arm] for arm in (0, 1)}
+        detected = any(value != 0 for value in differences.values())
+        evidence = f"Exact fixed-size count check: control {observed[0]} observed vs {planned[0]} planned; treatment {observed[1]} observed vs {planned[1]} planned."
+        explanation = "Observed arm totals were compared with exact planned counts derived deterministically from the declared shares for fixed-size assignment; no stochastic p-value is appropriate for totals constrained by design."
+        recommendation = "Verify the planned total arm counts and assignment log; confirm the configured treatment share represents the fixed allocation plan."
+    elif allocation_design == "stratified_independent":
+        per_stratum = []
+        p_values = []
+        for stratum_value in pd.unique(strata):
+            mask = strata == stratum_value
+            stratum_n = int(mask.sum())
+            stratum_treatment = int((assignment.loc[mask] == 1).sum())
+            stratum_p = float(binomtest(
+                stratum_treatment, n=stratum_n, p=expected_allocation_ratio, alternative="two-sided"
+            ).pvalue)
+            p_values.append(stratum_p)
+            per_stratum.append(
+                f"{stratum_value}: {stratum_treatment}/{stratum_n} treatment (expected {expected_allocation_ratio:.2%}; p={stratum_p:.4g})"
+            )
+        # Fisher's method combines independent stratum-level tests. Clip exact
+        # zero values only for numerical stability in the logarithm.
+        safe_p_values = [max(value, 2.2250738585072014e-308) for value in p_values]
+        statistic, combined_p = combine_pvalues(safe_p_values, method="fisher")
+        p_value = float(combined_p)
+        detected = bool(p_value < alpha)
+        evidence = f"Fisher-combined exact binomial allocation checks across {len(per_stratum)} strata (independent assignments); " + "; ".join(per_stratum) + f"; combined p={p_value:.6g}."
+        explanation = "Treatment allocation was tested separately within each stratum using exact binomial tests, then combined with Fisher's method; this assumes independence between strata and the declared common treatment probability."
+        recommendation = "Verify the stratum definition and confirm independent Bernoulli assignment within each stratum at the configured allocation probability."
+    else:  # blocked_fixed_size
+        stratum_details = []
+        mismatched = []
+        for stratum_value in pd.unique(strata):
+            mask = strata == stratum_value
+            stratum_n = int(mask.sum())
+            planned = planned_binary_counts(stratum_n)
+            observed = {0: int(((assignment == 0) & mask).sum()), 1: int(((assignment == 1) & mask).sum())}
+            if observed != planned:
+                mismatched.append(str(stratum_value))
+            stratum_details.append(
+                f"{stratum_value}: control {observed[0]}/{planned[0]}, treatment {observed[1]}/{planned[1]}"
+            )
+        detected = bool(mismatched)
+        evidence = f"Exact fixed-size allocation check across {len(stratum_details)} blocks; mismatched blocks: {mismatched or 'none'}; " + "; ".join(stratum_details)
+        explanation = "Observed control/treatment counts were compared with deterministic planned counts inside each block; no stochastic p-value is appropriate when block totals are fixed by design."
+        recommendation = "Verify the block definitions and each block's pre-specified allocation counts against the assignment log."
 
     findings = [
         _finding(
             "SRM",
-            srm_detected,
-            "high" if srm_detected else "info",
-            f"Treatment assignment ratio was {observed_ratio:.4%} ({treatment_n}/{n}); expected {expected_allocation_ratio:.4%}; exact binomial p={srm_p:.6g}.",
-            (
-                "A statistically significant sample-ratio mismatch was detected under the "
-                "configured Bernoulli allocation assumption."
-                if srm_detected
-                else "No statistically significant sample-ratio mismatch was detected under "
-                "the configured Bernoulli allocation assumption."
-            ),
-            "An allocation discrepancy can signal implementation or eligibility problems. An SRM alert alone does not establish bias or invalidate the treatment estimate.",
-            "Verify eligibility rules, assignment logging, randomization implementation, and whether Bernoulli rather than fixed-size assignment was used.",
-            srm_p,
+            detected,
+            "high" if detected else "info",
+            evidence,
+            explanation,
+            "An allocation discrepancy can signal implementation or eligibility problems. A mismatch is not by itself proof of bias; the inference depends on the actual assignment mechanism.",
+            recommendation,
+            p_value,
         )
     ]
 
