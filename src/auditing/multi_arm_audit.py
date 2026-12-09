@@ -93,13 +93,21 @@ def audit_multi_arm_experiment(
 
     miss = analysis["missingness_comparison"]
     difference = miss["absolute_rate_range"]
-    detected = bool(miss["p_value"] < alpha and difference >= 0.01)
-    missing_caution = " At least one expected missingness cell is below five; interpret the asymptotic p-value cautiously." if miss["sparse_expected_cells"] else ""
-    add("DIFFERENTIAL_MISSING_OUTCOMES", "detected" if detected else "not_detected", "high" if detected else ("moderate" if difference >= 0.01 else "info"),
-        "; ".join(f"{arm}: {rate:.4%} missing" for arm, rate in miss["rates_by_arm"].items()) + f"; range={difference:.4%}; chi-square p={miss['p_value']:.6g}." + missing_caution,
-        "Missing versus observed outcome counts were compared across all assigned arms." + missing_caution,
-        "Complete-case conversion comparisons can be biased if missingness relates to treatment or the unobserved outcome.",
-        "Investigate outcome collection by arm and run justified missing-outcome sensitivity analyses.", float(miss["p_value"]))
+    if miss["method"] == "no_missing_outcomes":
+        add("DIFFERENTIAL_MISSING_OUTCOMES", "not_detected", "info",
+            "No missing outcomes were observed across assigned arms.",
+            "All assigned arms had complete outcome observations; a differential-missingness test was not needed.",
+            "There are no missing outcomes in this dataset to create complete-case selection through missingness.",
+            "No missingness-specific follow-up is needed for this upload. Reassess if future data contain missing outcomes.",
+            None)
+    else:
+        detected = bool(miss["p_value"] < alpha and difference >= 0.01)
+        missing_caution = " At least one expected missingness cell is below five; interpret the asymptotic p-value cautiously." if miss["sparse_expected_cells"] else ""
+        add("DIFFERENTIAL_MISSING_OUTCOMES", "detected" if detected else "not_detected", "high" if detected else ("moderate" if difference >= 0.01 else "info"),
+            "; ".join(f"{arm}: {rate:.4%} missing" for arm, rate in miss["rates_by_arm"].items()) + f"; range={difference:.4%}; chi-square p={miss['p_value']:.6g}." + missing_caution,
+            "Missing versus observed outcome counts were compared across all assigned arms." + missing_caution,
+            "Complete-case conversion comparisons can be biased if missingness relates to treatment or the unobserved outcome.",
+            "Investigate outcome collection by arm and run justified missing-outcome sensitivity analyses.", float(miss["p_value"]))
 
     detected_count = sum(item["status"] == "detected" for item in findings)
     not_run_count = sum(item["status"] == "not_run" for item in findings)

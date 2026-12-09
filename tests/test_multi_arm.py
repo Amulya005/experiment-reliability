@@ -80,9 +80,24 @@ def test_multi_arm_requires_three_arms_and_valid_control():
 
 
 def test_multi_arm_zero_missing_outcomes_is_reported_without_chi_square_failure():
-    result = run_multi_arm_inference(make_three_arm_data(), control_arm="Control")
-    assert result["missingness_comparison"]["method"] == "no_missing_outcomes"
-    assert result["missingness_comparison"]["p_value"] == pytest.approx(1.0)
+    data = make_three_arm_data()
+    result = run_multi_arm_inference(data, control_arm="Control")
+    missingness = result["missingness_comparison"]
+    assert missingness["method"] == "no_missing_outcomes"
+    assert missingness["p_value"] == pytest.approx(1.0)  # Backward-compatible sentinel; no test was run.
+    assert missingness["sparse_expected_cells"] is False
+
+
+def test_zero_missing_outcomes_audit_does_not_show_false_sparse_cell_warning():
+    result = audit_multi_arm_experiment(make_three_arm_data(), control_arm="Control")
+    finding = next(x for x in result["findings"] if x["id"] == "DIFFERENTIAL_MISSING_OUTCOMES")
+    assert finding["status"] == "not_detected"
+    assert finding["severity"] == "info"
+    assert finding["p_value"] is None
+    assert "No missing outcomes" in finding["evidence"]
+    assert "chi-square" not in finding["evidence"]
+    assert "below five" not in finding["explanation"]
+    assert "test was not needed" in finding["explanation"]
 
 
 def test_multi_arm_grid_rejects_duplicate_or_out_of_range_rates():

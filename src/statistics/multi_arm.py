@@ -198,9 +198,11 @@ def run_multi_arm_inference(
         missing_expected = np.zeros_like(missing_table_array, dtype=float)
         missing_expected[:, 1] = missing_table_array.sum(axis=1)
         missing_method = "no_missing_outcomes"
+        sparse_missing_expected = False
     else:
         missing_chi2, missing_p, missing_dof, missing_expected = chi2_contingency(missing_table_array, correction=False)
         missing_method = "pearson_chi_square_missingness_by_arm"
+        sparse_missing_expected = bool((missing_expected < 5).any())
     missingness = {
         "method": missing_method,
         "statistic": float(missing_chi2),
@@ -209,7 +211,7 @@ def run_multi_arm_inference(
         "rates_by_arm": {a: summaries[a]["missing_rate"] for a in arms},
         "absolute_rate_range": float(max(missing_rates) - min(missing_rates)),
         "expected_cell_counts": missing_expected.tolist(),
-        "sparse_expected_cells": bool((missing_expected < 5).any()),
+        "sparse_expected_cells": sparse_missing_expected,
     }
 
     return {
