@@ -118,3 +118,62 @@ def test_exposure_diagnostic_accepts_distinct_no_delivery_label():
     assert finding["status"] == "detected"
     assert "Not Delivered" not in finding["evidence"]  # Evidence intentionally reports mismatch count/rate.
     assert "10/300" in finding["evidence"]
+
+
+def make_stratified_three_arm_data():
+    rows = []
+    for stratum in ("East", "West"):
+        for arm in ("Control", "Mens", "Womens"):
+            for i in range(30):
+                rows.append({"assigned_arm": arm, "stratum": stratum, "converted": int(i < 5)})
+    return pd.DataFrame(rows)
+
+
+def test_fixed_size_allocation_uses_exact_planned_counts_without_p_value():
+    data = make_three_arm_data()
+    result = audit_multi_arm_experiment(
+        data, "Control", expected_arm_allocation={"Control": 1 / 3, "Mens": 1 / 3, "Womens": 1 / 3},
+        allocation_design="fixed_size",
+    )
+    diagnostic = result["allocation_diagnostic"]
+    assert diagnostic["method"] == "exact_fixed_size_count_check"
+    assert diagnostic["status"] == "not_detected"
+    assert diagnostic["p_value"] is None
+
+
+def test_stratified_independent_allocation_combines_within_stratum_tests():
+    data = make_stratified_three_arm_data()
+    result = audit_multi_arm_experiment(
+        data, "Control", expected_arm_allocation={"Control": 1 / 3, "Mens": 1 / 3, "Womens": 1 / 3},
+        allocation_design="stratified_independent",
+    )
+    diagnostic = result["allocation_diagnostic"]
+    assert diagnostic["method"] == "stratum_conditional_pearson_goodness_of_fit"
+    assert diagnostic["degrees_of_freedom"] == 4
+    assert diagnostic["status"] == "not_detected"
+    assert diagnostic["p_value"] == pytest.approx(1.0)
+
+
+def test_blocked_fixed_size_checks_exact_counts_inside_each_block():
+    data = make_stratified_three_arm_data()
+    result = audit_multi_arm_experiment(
+        data, "Control", expected_arm_allocation={"Control": 1 / 3, "Mens": 1 / 3, "Womens": 1 / 3},
+        allocation_design="blocked_fixed_size",
+    )
+    assert result["allocation_diagnostic"]["status"] == "not_detected"
+    data.loc[(data["stratum"] == "East") & (data["assigned_arm"] == "Mens"), "assigned_arm"] = "Womens"
+    changed = audit_multi_arm_experiment(
+        data, "Control", expected_arm_allocation={"Control": 1 / 3, "Mens": 1 / 3, "Womens": 1 / 3},
+        allocation_design="blocked_fixed_size",
+    )
+    assert changed["allocation_diagnostic"]["status"] == "detected"
+    assert changed["allocation_diagnostic"]["mismatched_blocks"] == ["East"]
+
+
+def test_stratified_design_requires_stratum_column_and_known_design():
+    with pytest.raises(ValueError, match="requires a 'stratum' column"):
+        audit_multi_arm_experiment(
+            make_three_arm_data(), "Control", allocation_design="stratified_independent"
+        )
+    with pytest.raises(ValueError, match="allocation_design must be one of"):
+        audit_multi_arm_experiment(make_three_arm_data(), "Control", allocation_design="clustered")

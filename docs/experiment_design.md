@@ -1,219 +1,38 @@
+# Experiment Reliability: research design and current scope
 
-# Experiment Reliability Benchmark and Decision Evaluation System
+## Research question
 
-## 1. Project Objective
+How do the project's binary two-arm and multi-arm inference procedures behave under known data-generating mechanisms, and what allocation/data-collection anomalies can be surfaced when the actual randomization design is explicitly specified?
 
-Build a reproducible data-science system to evaluate whether structured auditing can identify unreliable A/B test conclusions and reduce incorrect experiment decisions.
+This repository is a research prototype. It does not automatically determine whether an experiment is valid, estimate business profitability, or provide a production experimentation service.
 
-The project will compare conventional statistical analysis with individual diagnostic checks and an integrated evidence-based audit process.
+## Current inference and audit scope
 
-This is an experimental evaluation project, not a production experimentation platform.
+- Two-arm binary conversion comparisons by randomized assignment, with two-proportion z or Fisher exact testing under the documented expected-cell rule, Newcombe risk-difference intervals, and worst-/best-case missing-outcome identification bounds.
+- Three-arm and multi-arm binary conversion comparisons with an omnibus Pearson test, planned treatment-versus-control comparisons, a separate secondary all-pairwise family, and Holm adjustment within each family.
+- Diagnostics for sample allocation, assignment/exposure differences, and differential outcome missingness.
+- Analyst-specified pattern-mixture missing-outcome scenarios and tipping points; assumptions are not estimated from the observed CSV.
+- Reproducible Hillstrom real-data profiling and validation, with source-quality limitations and sensitivity checks documented.
 
-## 2. Research Question
+## Randomization design is a required assumption
 
-Under which experimental failure conditions do conventional A/B-testing methods produce unreliable decisions, and how much can a structured, evidence-based audit process reduce those decision errors?
+Allocation checks support `independent`, `fixed_size`, `stratified_independent`, and `blocked_fixed_size`. The caller must choose the option that matches the experiment protocol and supply the planned share or shares. Stratified and blocked modes require a nonblank `stratum` column. Fixed-size modes compare counts and deliberately return no stochastic p-value. Clustered, covariate-adaptive, rerandomized, unequal-probability, adaptive, and time-varying assignment mechanisms are outside the current implementation.
 
-## 3. Experimental Unit and Outcome
+## Calibration benchmark
 
-- Experimental unit: one unique user.
-- Assignment: randomized control or treatment.
-- Primary outcome: binary conversion (0 or 1).
-- Treatment allocation: initially 50% control and 50% treatment.
-- Analysis: intention-to-treat, based on assigned group.
-- Each user has one assignment and one primary outcome.
-- Each simulation records its random seed and configuration.
+The dedicated benchmark crosses total sample sizes, baseline conversion rates, balanced/unbalanced allocations, null effects, positive effects, and negative effects for two-arm and three-arm scenarios. Outcomes are generated independently as Bernoulli conversions within preassigned groups. The inference functions receive only generated observed counts; ground truth remains in the benchmark harness.
 
-The initial version will use binary outcomes. Continuous revenue metrics will be considered only after the binary-outcome framework is validated.
+Reported metrics include Type I error, directional power, Holm family-wise error for true-null planned contrasts, Newcombe confidence-interval coverage, bias, RMSE, Fisher fallback share, three-arm omnibus rejection, sparse omnibus-cell frequency, and Wilson Monte Carlo intervals. A short CI smoke run verifies code execution and output structure. Final research claims must use the retained full-run metadata and raw replicate outputs, not smoke-run percentages.
 
-## 4. Ground Truth
+## Real-data validation
 
-Every simulated experiment must record:
+The Hillstrom campaign dataset provides a real randomized three-arm conversion example. The current uploaded source has 64,000 rows and no missing conversion outcomes. The application upload does not include a separate exposure field or authoritative proof of the exact allocation mechanism; related diagnostics must remain not run unless supported by the source protocol and data.
 
-- True treatment effect.
-- True treatment assignment ratio.
-- Whether randomization was implemented correctly.
-- Whether outcomes were generated under the specified assumptions.
-- Which failure conditions were deliberately injected.
-- Whether the experiment's conclusion should be considered trustworthy under the scenario definition.
+## Evaluation guardrails
 
-A failed diagnostic is not automatically proof that the treatment effect estimate is wrong.
-
-## 5. Clean Experiment Scenarios
-
-The simulation engine will generate:
-
-1. Null effect: treatment has no effect.
-2. Positive effect: treatment increases conversion.
-3. Negative effect: treatment decreases conversion.
-4. Small effect: treatment has a small nonzero effect.
-5. Larger effect: treatment has a larger nonzero effect.
-
-Sample sizes and baseline conversion rates will vary across simulations.
-
-## 6. Failure Scenarios
-
-### 6.1 Sample Ratio Mismatch (SRM)
-
-Inject an allocation imbalance so that observed assignment counts differ from the intended randomization ratio.
-
-Measure whether the audit detects the imbalance.
-
-### 6.2 Assignment Leakage
-
-Simulate users whose observed treatment exposure differs from their randomized assignment.
-
-Retain assignment as the basis for the primary intention-to-treat analysis.
-
-Measure whether the audit identifies the exposure-assignment inconsistency.
-
-### 6.3 Differential Missing Outcomes
-
-Make outcome missingness depend differently on treatment assignment.
-
-Evaluate how this affects estimated treatment effects and decision quality.
-
-### 6.4 Repeated Peeking
-
-Generate sequential experiment snapshots and evaluate the effect of repeatedly checking conventional significance before the planned stopping point.
-
-Compare the observed false-positive rate with a fixed-horizon analysis.
-
-### 6.5 Compound Failures
-
-Combine two or more failure conditions, such as SRM with differential missing outcomes.
-
-Evaluate whether the audit can detect multiple simultaneous problems and whether it incorrectly attributes one failure to another.
-
-## 7. Statistical Baselines
-
-### Baseline A: Conventional A/B Test
-
-- Two-sided difference-in-proportions test.
-- Significance level: 0.05.
-- Fixed planned sample size.
-- Confidence interval for the treatment effect.
-- Decision based on the prespecified statistical rule.
-
-### Baseline B: Conventional Test Plus Individual Diagnostics
-
-Add separately evaluated checks for:
-
-- Sample ratio mismatch.
-- Assignment-exposure inconsistency.
-- Differential missing outcomes.
-- Repeated-peeking risk.
-
-Each diagnostic will have a documented rule and threshold.
-
-### Proposed System C: Integrated Audit
-
-Combine the statistical result and diagnostic evidence into an interpretable report.
-
-Each finding must include:
-
-- Finding identifier.
-- Evidence observed.
-- Severity.
-- Explanation.
-- Potential impact on interpretation.
-- Recommended next action.
-- Limitations or uncertainty.
-
-The system must distinguish confirmed observations from suspected causes.
-
-It must not automatically declare an experiment invalid simply because one diagnostic raises a warning.
-
-## 8. Primary Evaluation Metrics
-
-### Failure Detection
-
-- Precision.
-- Recall.
-- F1 score.
-- False-positive rate.
-- False-negative rate.
-
-### Statistical Performance
-
-- Type I error rate.
-- Statistical power.
-- Confidence interval coverage.
-- Treatment-effect bias.
-- Root mean squared error (RMSE).
-
-### Decision Quality
-
-- Incorrect ship rate.
-- Incorrect reject rate.
-- Overall decision error.
-- Decision error under clean and failed conditions.
-
-### Engineering Performance
-
-- Runtime.
-- Reproducibility.
-- Test coverage.
-- Data validation failures.
-
-## 9. Simulation Design
-
-Development phase:
-
-- Start with 1,000 repetitions per scenario.
-- Use fixed random seeds during debugging.
-- Verify ground truth and expected behavior.
-- Increase repetitions for final evaluation.
-
-Final evaluation:
-
-- Target up to 10,000 repetitions per scenario where computationally practical.
-- Report Monte Carlo uncertainty for estimated performance metrics.
-- Document any scenarios where the final repetition target was not reached.
-
-Do not select simulation counts based only on convenience. Explain the precision achieved by the final simulation count.
-
-## 10. Fair Comparison Rules
-
-All three approaches must receive the same underlying experiment data.
-
-- Use the same significance threshold where applicable.
-- Use the same planned sample size.
-- Do not provide the integrated system with hidden ground truth.
-- Do not tune diagnostic thresholds on the final evaluation set.
-- Separate development simulations from final evaluation simulations.
-- Record all configurations and random seeds.
-
-## 11. Acceptance Criteria
-
-The project is ready for portfolio presentation when:
-
-1. The simulation generator is reproducible.
-2. Ground truth is independently verified.
-3. Clean scenarios behave as expected.
-4. Failure scenarios are correctly injected and tested.
-5. Statistical baselines are validated.
-6. All three approaches are evaluated fairly.
-7. Performance metrics include uncertainty estimates.
-8. False alarms and missed failures are explicitly reported.
-9. Tests cover important edge cases.
-10. Results and limitations are documented.
-11. Another person can reproduce the main results using the README instructions.
-
-## 12. Limitations
-
-- Simulated failures may not represent every real-world experimentation problem.
-- Detection of an anomaly does not prove its cause.
-- Public datasets may not contain sufficient metadata to validate every failure condition.
-- Results from synthetic experiments must not be presented as measured business impact.
-- No performance improvement will be claimed until it is measured.
-
-## 13. Scope Exclusions
-
-The first version will not include:
-
-- LLM-generated statistical conclusions.
-- A generic machine-learning classifier for experiment validity.
-- Unsupported always-valid sequential testing claims.
-- An arbitrary weighted reliability score.
-- Production-scale experimentation infrastructure.
-- Continuous revenue-outlier analysis.
+- Keep assignment as the primary analysis grouping; exposure is diagnostic metadata.
+- Never pass injected-fault labels or simulation truth into inference/audit functions.
+- Preserve raw simulation replicates, seeds, configuration, and generated reports.
+- Separate statistical significance from business impact; revenue, costs, and profit are not established by conversion-rate differences alone.
+- Treat diagnostic alerts as investigation evidence rather than proof of root cause or experiment invalidity.
+- Document methods not supported by the current code rather than approximating them with a mismatched test.

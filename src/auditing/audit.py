@@ -11,6 +11,7 @@ def audit_experiment(
     data: pd.DataFrame,
     expected_allocation_ratio: float = 0.50,
     alpha: float = 0.05,
+    allocation_design: str = "independent",
 ) -> dict:
     """Return inference and transparent audit findings.
 
@@ -23,6 +24,7 @@ def audit_experiment(
         data,
         expected_allocation_ratio=expected_allocation_ratio,
         alpha=alpha,
+        allocation_design=allocation_design,
     )
     detected = [item for item in findings if item["status"] == "detected"]
     not_run = [item for item in findings if item["status"] == "not_run"]

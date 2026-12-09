@@ -113,7 +113,7 @@ export type MultiArmAnalysis = {
   planned_control_comparisons: MultiArmComparison[];
   all_pairwise_secondary_comparisons: MultiArmComparison[];
   missingness_comparison: {
-    p_value: number;
+    p_value: number | null;
     absolute_rate_range: number;
     rates_by_arm: Record<string, number>;
     method: string;

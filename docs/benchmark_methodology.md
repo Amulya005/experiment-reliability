@@ -66,3 +66,7 @@ The simulated mechanisms are controlled examples, not an exhaustive model of rea
 ## Audit Status Interpretation
 
 **Audit status interpretation:** `review_required` indicates that at least one configured diagnostic threshold was crossed. `incomplete_checks` indicates that one or more diagnostics could not be performed because required data were unavailable. `no_major_issues_detected` means all configured checks ran without crossing their thresholds. None of these statuses proves that an experiment is valid or invalid.
+
+## Two-/three-arm statistical calibration
+
+The dedicated two-/three-arm calibration runner is documented in [calibration_benchmark_protocol.md](calibration_benchmark_protocol.md). It crosses total sample sizes, baseline conversion rates, balanced/unbalanced planned allocation, and null/non-null treatment-effect vectors. It reports contrast-level Type I error or power, Newcombe interval coverage, bias, RMSE, Fisher fallback share, and within-replicate Holm family-wise error for true-null contrasts. Three-arm scenarios also report omnibus rejection and sparse-cell frequency. The smoke benchmark in CI verifies code and output reproducibility; it is not a precision claim for final Monte Carlo estimates.
