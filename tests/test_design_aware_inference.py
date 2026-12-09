@@ -115,3 +115,56 @@ def test_binary_audit_reports_pooled_fallback_when_stratum_support_is_missing():
     finding = next(x for x in result["findings"] if x["id"] == "DESIGN_AWARE_INFERENCE")
     assert finding["status"] == "not_run"
     assert "not a substitute for design-adjusted inference" in result["inference"]["inference_note"]
+
+
+
+def test_rank_deficient_global_test_rejects_effect_outside_covariance_column_space():
+    # Both treatment arms are deterministic but differ from each other. The
+    # shared control arm has variation, so the covariance has rank one while
+    # the two-dimensional effect vector points into its null space. A naive
+    # pseudoinverse projects that effect away and can incorrectly return p=1.
+    rows = []
+    outcomes = {
+        "Control": [1] * 10 + [0] * 10,
+        "AlwaysZero": [0] * 20,
+        "AlwaysOne": [1] * 20,
+    }
+    for arm, arm_outcomes in outcomes.items():
+        rows.extend(
+            {"assigned_arm": arm, "stratum": "Only", "converted": value}
+            for value in arm_outcomes
+        )
+    result = run_multi_arm_inference(
+        pd.DataFrame(rows), "Control", allocation_design="stratified_independent"
+    )
+    omnibus = result["omnibus"]
+    assert omnibus["covariance_rank"] == 1
+    assert omnibus["covariance_dimension"] == 2
+    assert omnibus["effect_in_estimable_space"] is False
+    assert omnibus["test_status"] == "not_estimable_effect_outside_covariance_space"
+    assert omnibus["statistic"] is None
+    assert omnibus["p_value"] is None
+    assert omnibus["significant"] is False
+
+
+def test_rank_deficient_global_test_runs_when_effect_is_in_covariance_column_space():
+    rows = []
+    outcomes = {
+        "Control": [1] * 10 + [0] * 10,
+        "TreatmentA": [0] * 20,
+        "TreatmentB": [0] * 20,
+    }
+    for arm, arm_outcomes in outcomes.items():
+        rows.extend(
+            {"assigned_arm": arm, "stratum": "Only", "converted": value}
+            for value in arm_outcomes
+        )
+    result = run_multi_arm_inference(
+        pd.DataFrame(rows), "Control", allocation_design="stratified_independent"
+    )
+    omnibus = result["omnibus"]
+    assert omnibus["covariance_rank"] == 1
+    assert omnibus["effect_in_estimable_space"] is True
+    assert omnibus["test_status"] == "estimated_rank_deficient"
+    assert omnibus["p_value"] is not None
+    assert 0 <= omnibus["p_value"] <= 1

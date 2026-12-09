@@ -63,3 +63,7 @@ Every arm must have at least two observed outcomes in every stratum. Incomplete 
 ### When design-adjusted inference is not estimable
 
 If any analyzed arm is absent from a stratum or has fewer than two observed outcomes in an arm/stratum cell, design-adjusted inference is not estimable. The audit endpoint continues to return allocation diagnostics and a visibly labeled pooled fallback for context only, setting `design_inference_status=not_estimable`. The pooled fallback is not a substitute for design-adjusted inference. Missing or blank stratum labels remain input validation errors.
+
+### Rank-deficient covariance handling
+
+The multi-arm global Wald test checks whether the estimated contrast vector lies in the column space of its estimated covariance matrix before applying a pseudoinverse. If any estimated contrast component lies in a zero-variance direction, the global statistic and p-value are reported as not estimable rather than silently projecting that component away. When the covariance is rank-deficient but the effect vector lies in its column space, the test uses the numerical covariance rank as its degrees of freedom and labels the result accordingly. A zero-rank covariance remains explicitly degenerate.

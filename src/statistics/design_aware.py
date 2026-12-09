@@ -281,17 +281,41 @@ def stratified_multi_arm_inference(
                 covariance[j, i] += weight_squared * control_variance
 
     rank = int(np.linalg.matrix_rank(covariance))
-    if rank > 0:
-        statistic = float(max(0.0, beta @ np.linalg.pinv(covariance) @ beta))
+    covariance_dimension = len(treatment_arms)
+    covariance_inverse = np.linalg.pinv(covariance)
+    projected_beta = covariance @ covariance_inverse @ beta
+    estimability_residual = beta - projected_beta
+    estimability_residual_norm = float(np.linalg.norm(estimability_residual))
+    beta_norm = float(np.linalg.norm(beta))
+    estimability_tolerance = 1e-10 * max(1.0, beta_norm)
+    effect_in_estimable_space = estimability_residual_norm <= estimability_tolerance
+
+    if rank == 0:
+        equal_effects = bool(beta_norm <= estimability_tolerance)
+        statistic = 0.0 if equal_effects else None
+        degrees_of_freedom = covariance_dimension
+        p_value = 1.0 if equal_effects else None
+        test_status = (
+            "degenerate_zero_covariance_equal_effects"
+            if equal_effects else "not_estimable_zero_covariance"
+        )
+        degenerate = True
+    elif not effect_in_estimable_space:
+        # A pseudoinverse silently projects beta onto the covariance column
+        # space. If beta has a component in a zero-variance direction, that
+        # component would be discarded and could produce a misleadingly large
+        # p-value (including p=1). Do not report a Wald test in that case.
+        statistic = None
+        degrees_of_freedom = rank
+        p_value = None
+        test_status = "not_estimable_effect_outside_covariance_space"
+        degenerate = True
+    else:
+        statistic = float(max(0.0, beta @ covariance_inverse @ beta))
         degrees_of_freedom = rank
         p_value = float(chi2.sf(statistic, degrees_of_freedom))
+        test_status = "estimated" if rank == covariance_dimension else "estimated_rank_deficient"
         degenerate = False
-    else:
-        equal_effects = bool(np.all(np.abs(beta) <= 1e-12))
-        statistic = 0.0 if equal_effects else None
-        degrees_of_freedom = len(treatment_arms)
-        p_value = 1.0 if equal_effects else None
-        degenerate = True
 
     expected_cells = []
     for record in records:
@@ -309,10 +333,17 @@ def stratified_multi_arm_inference(
         caution_parts.append("At least one within-stratum expected outcome cell is below five; interpret asymptotic tests cautiously.")
     else:
         caution_parts.append("All within-stratum expected outcome cells are at least five.")
-    if degenerate:
-        caution_parts.append("The omnibus covariance has zero estimated rank; the global test is degenerate.")
+    if test_status == "not_estimable_effect_outside_covariance_space":
+        caution_parts.append(
+            "The observed contrast vector has a component outside the estimated covariance column space; "
+            "the global Wald test is not estimable and no p-value is reported."
+        )
+    elif test_status == "not_estimable_zero_covariance":
+        caution_parts.append("The omnibus covariance has zero estimated rank; the global test is not estimable.")
+    elif test_status == "degenerate_zero_covariance_equal_effects":
+        caution_parts.append("The omnibus covariance has zero estimated rank and all estimated contrasts are zero; the p-value is a degenerate sentinel, not evidence of adequate precision.")
     elif rank < len(treatment_arms):
-        caution_parts.append("The estimated contrast covariance is rank-deficient; reported degrees of freedom use its numerical rank.")
+        caution_parts.append("The estimated contrast covariance is rank-deficient; the observed effect vector lies in its estimable column space and the Wald test uses the numerical rank as degrees of freedom.")
 
     return {
         "standardized_rates": standardized_rates,
@@ -323,7 +354,11 @@ def stratified_multi_arm_inference(
             "p_value": p_value,
             "degrees_of_freedom": int(degrees_of_freedom),
             "significant": bool(p_value is not None and p_value < alpha),
-            "test_status": "not_estimable_zero_covariance" if p_value is None else "estimated",
+            "test_status": test_status,
+            "covariance_rank": int(rank),
+            "covariance_dimension": int(covariance_dimension),
+            "effect_in_estimable_space": bool(effect_in_estimable_space),
+            "estimability_residual_norm": estimability_residual_norm,
             "expected_cell_counts": expected_cells,
             "minimum_expected_cell_count": minimum_expected,
             "sparse_expected_cells": bool(sparse),
