@@ -155,6 +155,7 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
       <Metric label="Minimum expected cell" value={analysis.omnibus.minimum_expected_cell_count.toFixed(1)} sub={analysis.omnibus.sparse_expected_cells ? 'Sparse-cell caution applies' : 'All expected cells at least five'}/>
     </div>
     <p className="sensitivity-caveat">{analysis.omnibus.caution} The omnibus test does not identify which arms differ; consult the multiplicity-adjusted contrasts below.</p>
+    {analysis.randomization_inference && <RandomizationInferenceResults result={analysis.randomization_inference}/>}
     <h3 className="multi-arm-subheading">Conversion by randomized arm</h3>
     <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Assigned arm</th><th>Assigned</th><th>Observed</th><th>Missing</th><th>Conversions</th><th>Crude conversion rate</th><th>{analysis.design_inference_status === 'not_estimable' ? 'Design-adjusted rate' : 'Standardized rate'}</th><th>Risk difference vs control</th></tr></thead><tbody>
       {analysis.arms.map(arm => <tr key={arm.arm}><th>{arm.arm}{arm.arm === analysis.control_arm ? ' (control)' : ''}</th><td>{arm.assigned_n.toLocaleString()}</td><td>{arm.observed_n.toLocaleString()}</td><td>{arm.missing_n.toLocaleString()}</td><td>{arm.conversions.toLocaleString()}</td><td>{pct(arm.conversion_rate)}</td><td>{analysis.design_inference_status === 'not_estimable' ? 'Not estimable' : pct(arm.standardized_conversion_rate ?? arm.conversion_rate)}</td><td>{pp(arm.risk_difference_vs_control)}</td></tr>)}
@@ -180,6 +181,29 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
       <p className="sensitivity-caveat">{sensitivity.inference_note} {sensitivity.design_note ?? ''} Each 11 × 11 grid varies the control and one treatment-arm assumption; the other arm's assumptions do not enter that pairwise contrast.</p>
     </>}
     <p className="method-note">{analysis.inference_note}</p>
+  </section>;
+}
+
+function RandomizationInferenceResults({ result }: { result: NonNullable<MultiArmAnalysis["randomization_inference"]> }) {
+  return <section className="method-note" aria-live="polite">
+    <div className="section-heading findings-heading">
+      <div><span className="step">02B</span><h2>Design-preserving randomization inference</h2></div>
+      <span className="muted">{result.used_method.replaceAll("_", " ")}</span>
+    </div>
+    <div className="metric-grid">
+      <Metric label="Conditional randomization p-value" value={pText(result.p_value)}
+        sub={`α = ${result.alpha.toFixed(2)} · ${result.significant ? "Significant under the sharp null" : "Not significant under the sharp null"}`}/>
+      <Metric label="Omnibus statistic" value={result.statistic.toFixed(4)}
+        sub={result.statistic_name.replaceAll("_", " ")}/>
+      <Metric label="Assignment space" value={result.assignment_space_size.toLocaleString()}
+        sub={`${result.enumerated_or_sampled_assignments.toLocaleString()} assignments evaluated`}/>
+      <Metric label="P-value calculation" value={result.p_value_method.replaceAll("_", " ")}
+        sub={result.used_method === "monte_carlo" ? `Seed ${result.seed} · ${result.exceedance_count} exceedances` : `${result.exceedance_count} assignments at least as extreme`}/>
+    </div>
+    <p><b>Null hypothesis:</b> {result.null_hypothesis}</p>
+    <p>{result.interpretation}</p>
+    <p><b>Design assumption:</b> {result.design_assumption_warning}</p>
+    <p><b>Limitations:</b> {result.limitations.join(" ")}</p>
   </section>;
 }
 
@@ -247,6 +271,9 @@ export default function App() {
   const [controlArm, setControlArm] = useState('No E-Mail');
   const [expectedArmAllocation, setExpectedArmAllocation] = useState('');
   const [multiArmRates, setMultiArmRates] = useState('');
+  const [randomizationEnabled, setRandomizationEnabled] = useState(false);
+  const [randomizationMethod, setRandomizationMethod] = useState<'auto' | 'exact' | 'monte_carlo'>('auto');
+  const [randomizationResamples, setRandomizationResamples] = useState('9999');
   const [sensitivityEnabled, setSensitivityEnabled] = useState(false);
   const [controlMissingRate, setControlMissingRate] = useState('');
   const [treatmentMissingRate, setTreatmentMissingRate] = useState('');
@@ -274,12 +301,21 @@ export default function App() {
     if (analysisMode === 'multi-arm') {
       if (!controlArm.trim()) { setError('Enter the exact control arm label from assigned_arm.'); return; }
       const body = new FormData(); body.append('file', file);
-      const params = new URLSearchParams({ alpha, control_arm: controlArm.trim() });
+      const params = new URLSearchParams({ alpha, control_arm: controlArm.trim(), allocation_design: allocationDesign });
       try {
         if (expectedArmAllocation.trim()) {
           const allocationObject = JSON.parse(expectedArmAllocation);
           if (!allocationObject || Array.isArray(allocationObject) || typeof allocationObject !== 'object') throw new Error('Expected allocation must be a JSON object mapping every arm label to its planned share (proportions that sum to 1).');
           params.set('expected_arm_allocation', JSON.stringify(allocationObject));
+        }
+        if (randomizationEnabled) {
+          const resamples = Number(randomizationResamples);
+          if (!Number.isInteger(resamples) || resamples < 1 || resamples > 1000000) {
+            throw new Error('Randomization resamples must be an integer between 1 and 1,000,000.');
+          }
+          params.set('randomization_inference', 'true');
+          params.set('randomization_method', randomizationMethod);
+          params.set('randomization_resamples', String(resamples));
         }
         if (multiArmRates.trim()) {
           const ratesObject = JSON.parse(multiArmRates);
@@ -367,7 +403,22 @@ export default function App() {
         <div className="settings analysis-mode"><label>Experiment design<select value={analysisMode} onChange={e => { setAnalysisMode(e.target.value as 'two-arm' | 'multi-arm'); setReport(null); setError(''); }}><option value="two-arm">Two-arm experiment</option><option value="multi-arm">Three-arm / multi-arm experiment</option></select></label></div>
         {analysisMode === 'multi-arm' ? <>
           <div className="schema"><ShieldCheck size={16}/><span><b>Required:</b> <code>assigned_arm</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_arm</code>, <code>stratum</code> (required for stratified or blocked designs), <code>participant_id</code> (enables randomized-unit integrity checks). Include at least three distinct arm labels.</span></div>
-          <div className="settings multi-arm-settings"><label>Control arm label<input value={controlArm} onChange={e => setControlArm(e.target.value)} placeholder="Exact label from assigned_arm"/></label><label>Significance level (α)<select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Randomization design<select value={allocationDesign} onChange={e => { setAllocationDesign(e.target.value as typeof allocationDesign); setReport(null); }}><option value="independent">Independent multinomial assignment</option><option value="fixed_size">Fixed total arm counts</option><option value="stratified_independent">Independent assignment within strata</option><option value="blocked_fixed_size">Fixed arm counts within blocks</option></select></label><label>Planned allocation shares (JSON, optional)<textarea rows={3} value={expectedArmAllocation} onChange={e => setExpectedArmAllocation(e.target.value)} placeholder={'{"No E-Mail":0.3333,"Mens E-Mail":0.3333,"Womens E-Mail":0.3334}'} /></label><label className="wide-field">Missing-outcome conversion assumptions (JSON, optional)<textarea rows={3} value={multiArmRates} onChange={e => setMultiArmRates(e.target.value)} placeholder={'{\"No E-Mail\":0.25,\"Mens E-Mail\":0.35,\"Womens E-Mail\":0.40}'} /></label><p className="sensitivity-help wide-field">{allocationDesign === 'independent' ? 'Uses a multinomial goodness-of-fit test across all assigned arms.' : allocationDesign === 'fixed_size' ? 'Compares observed arm counts with exact planned counts derived from the supplied shares; no p-value is calculated.' : allocationDesign === 'stratified_independent' ? 'Requires a nonblank stratum column and tests allocation conditionally within each stratum.' : 'Requires a nonblank stratum column and checks exact planned arm counts within every block; no p-value is calculated.'} Allocation shares must sum to 1. Missing-outcome assumptions must provide a probability from 0 to 1 for every arm. Leave empty to skip that optional analysis.</p></div>
+          <div className="settings multi-arm-settings"><label>Control arm label<input value={controlArm} onChange={e => setControlArm(e.target.value)} placeholder="Exact label from assigned_arm"/></label><label>Significance level (α)<select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Randomization design<select value={allocationDesign} onChange={e => { setAllocationDesign(e.target.value as typeof allocationDesign); setReport(null); }}><option value="independent">Independent multinomial assignment</option><option value="fixed_size">Fixed total arm counts</option><option value="stratified_independent">Independent assignment within strata</option><option value="blocked_fixed_size">Fixed arm counts within blocks</option></select></label><label>Planned allocation shares (JSON, optional)<textarea rows={3} value={expectedArmAllocation} onChange={e => setExpectedArmAllocation(e.target.value)} placeholder={'{"No E-Mail":0.3333,"Mens E-Mail":0.3333,"Womens E-Mail":0.3334}'} /></label><label className="wide-field">Missing-outcome conversion assumptions (JSON, optional)<textarea rows={3} value={multiArmRates} onChange={e => setMultiArmRates(e.target.value)} placeholder={'{\"No E-Mail\":0.25,\"Mens E-Mail\":0.35,\"Womens E-Mail\":0.40}'} /></label><div className="sensitivity-config wide-field">
+            <label className="sensitivity-toggle">
+              <input type="checkbox" checked={randomizationEnabled} onChange={e => setRandomizationEnabled(e.target.checked)}/>
+              <span><b>Run design-preserving randomization inference</b><small>Optional · conditional omnibus Fisher sharp-null test; requires fully observed binary outcomes</small></span>
+            </label>
+            {randomizationEnabled && <div className="settings sensitivity-inputs">
+              <label>Inference method<select value={randomizationMethod} onChange={e => setRandomizationMethod(e.target.value as typeof randomizationMethod)}>
+                <option value="auto">Automatic (exact when feasible)</option>
+                <option value="exact">Exact enumeration</option>
+                <option value="monte_carlo">Monte Carlo</option>
+              </select></label>
+              <label>Monte Carlo resamples<input type="number" min="1" max="1000000" step="1" value={randomizationResamples} onChange={e => setRandomizationResamples(e.target.value)} disabled={randomizationMethod === 'exact'}/></label>
+              <p className="sensitivity-help">Exact enumeration is capped at 100,000 assignments by default. Fixed-size designs condition on observed arm counts; confirm those counts match the experiment protocol.</p>
+            </div>}
+          </div>
+          <p className="sensitivity-help wide-field">{allocationDesign === 'independent' ? 'Uses a multinomial goodness-of-fit test across all assigned arms.' : allocationDesign === 'fixed_size' ? 'Compares observed arm counts with exact planned counts derived from the supplied shares; no p-value is calculated.' : allocationDesign === 'stratified_independent' ? 'Requires a nonblank stratum column and tests allocation conditionally within each stratum.' : 'Requires a nonblank stratum column and checks exact planned arm counts within every block; no p-value is calculated.'} Allocation shares must sum to 1. Missing-outcome assumptions must provide a probability from 0 to 1 for every arm. Leave empty to skip that optional analysis.</p></div>
         </> : <>
           <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code>, <code>stratum</code> (required for stratified or blocked designs), <code>participant_id</code> (enables randomized-unit integrity checks)</span></div>
           <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Randomization design<select value={allocationDesign} onChange={e => { setAllocationDesign(e.target.value as typeof allocationDesign); setReport(null); }}><option value="independent">Independent Bernoulli assignment</option><option value="fixed_size">Fixed total arm counts</option><option value="stratified_independent">Independent assignment within strata</option><option value="blocked_fixed_size">Fixed arm counts within blocks</option></select></label>{(allocationDesign === 'stratified_independent' || allocationDesign === 'blocked_fixed_size') && <label className="wide-field">Planned treatment shares by stratum (JSON, optional)<textarea rows={2} value={expectedAllocationByStratum} onChange={e => setExpectedAllocationByStratum(e.target.value)} placeholder={'{"East":0.75,"West":0.25}'}/><small>Provide every exact stratum label. When supplied, these shares override the overall ratio for the allocation audit.</small></label>}</div><p className="sensitivity-help">{allocationDesign === 'independent' ? 'Uses an exact binomial allocation test under independent Bernoulli assignment.' : allocationDesign === 'fixed_size' ? 'Compares observed total arm counts with deterministic planned counts; no p-value is calculated.' : allocationDesign === 'stratified_independent' ? 'Requires a nonblank stratum column; exact binomial p-values are combined across independent strata.' : 'Requires a nonblank stratum column; exact planned arm counts are checked within each block with no p-value.'}</p>

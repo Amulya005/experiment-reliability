@@ -87,7 +87,33 @@ export type MultiArmComparison = {
   standard_error?: number;
 };
 
+export type RandomizationInference = {
+  method: string;
+  test_type: string;
+  statistic_name: string;
+  statistic: number;
+  p_value: number;
+  alpha: number;
+  significant: boolean;
+  p_value_method: string;
+  allocation_design: string;
+  conditioning_scope: string;
+  design_assumption_warning: string;
+  arms: string[];
+  counts_by_group: Record<string, Record<string, number>>;
+  assignment_space_size: number;
+  enumerated_or_sampled_assignments: number;
+  exceedance_count: number;
+  seed: number | null;
+  requested_method: string;
+  used_method: string;
+  null_hypothesis: string;
+  interpretation: string;
+  limitations: string[];
+};
+
 export type MultiArmAnalysis = {
+  randomization_inference?: RandomizationInference;
   control_arm: string;
   alpha: number;
   allocation_design?: string;

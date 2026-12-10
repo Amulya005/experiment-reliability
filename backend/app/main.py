@@ -20,6 +20,7 @@ from src.auditing.independent_audit import (
     build_reproducibility_manifest,
 )
 from src.statistics.multi_arm import run_multi_arm_mnar_sensitivity
+from src.statistics.multi_arm_randomization import run_multi_arm_randomization_test
 from src.statistics.missingness_sensitivity import (
     build_sensitivity_grid,
     find_treatment_tipping_point,
@@ -166,6 +167,11 @@ async def audit_csv(
     expected_arm_allocation: str | None = Query(default=None),
     missing_conversion_rates: str | None = Query(default=None),
     allocation_design: str = Query(default="independent"),
+    randomization_inference: bool = Query(default=False),
+    randomization_method: str = Query(default="auto"),
+    randomization_resamples: int = Query(default=9_999, ge=1, le=1_000_000),
+    randomization_seed: int = Query(default=20261210),
+    randomization_max_exact_assignments: int = Query(default=100_000, ge=1, le=1_000_000),
 ) -> JSONResponse:
     if not math.isfinite(alpha) or not 0 < alpha < 1:
         raise HTTPException(status_code=422, detail="alpha must be finite and between 0 and 1 (exclusive).")
@@ -267,6 +273,16 @@ async def audit_csv(
                 expected_arm_allocation=allocation_map,
                 allocation_design=allocation_design,
             )
+            if randomization_inference:
+                report["multi_arm_analysis"]["randomization_inference"] = run_multi_arm_randomization_test(
+                    frame,
+                    allocation_design=allocation_design,
+                    method=randomization_method,
+                    n_resamples=randomization_resamples,
+                    seed=randomization_seed,
+                    max_exact_assignments=randomization_max_exact_assignments,
+                    alpha=alpha,
+                )
             if missing_rates_map is not None:
                 report["multi_arm_analysis"]["sensitivity_analysis"] = run_multi_arm_mnar_sensitivity(
                     frame,
@@ -278,6 +294,8 @@ async def audit_csv(
                         "MNAR sensitivity is a pooled arm-level scenario calculation. It is not a stratum-standardized estimate, p-value, or confidence interval."
                     )
         else:
+            if randomization_inference:
+                raise HTTPException(status_code=422, detail="Design-preserving randomization inference is available only for multi-arm assigned_arm CSV data.")
             if control_arm is not None or expected_arm_allocation is not None or missing_conversion_rates is not None:
                 raise HTTPException(status_code=422, detail="Multi-arm query parameters require an assigned_arm CSV.")
             report = audit_experiment(
@@ -322,6 +340,11 @@ async def audit_csv(
         "control_arm": control_arm,
         "expected_arm_allocation_json": expected_arm_allocation,
         "missing_conversion_rates_json": missing_conversion_rates,
+        "randomization_inference": randomization_inference,
+        "randomization_method": randomization_method if randomization_inference else None,
+        "randomization_resamples": randomization_resamples if randomization_inference else None,
+        "randomization_seed": randomization_seed if randomization_inference else None,
+        "randomization_max_exact_assignments": randomization_max_exact_assignments if randomization_inference else None,
         "control_missing_conversion_rate": control_missing_conversion_rate,
         "treatment_missing_conversion_rate": treatment_missing_conversion_rate,
     }
