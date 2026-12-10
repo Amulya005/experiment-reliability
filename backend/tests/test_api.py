@@ -241,3 +241,79 @@ def test_three_arm_endpoint_supports_stratified_independent_allocation_diagnosti
     assert diagnostic["method"] == "stratum_conditional_pearson_goodness_of_fit"
     assert diagnostic["degrees_of_freedom"] == 4
     assert diagnostic["status"] == "not_detected"
+
+
+def _randomization_inference_csv(include_strata: bool = True, include_missing: bool = False) -> str:
+    header = "assigned_arm,stratum,converted" if include_strata else "assigned_arm,converted"
+    rows = [header]
+    assignments = [
+        ("Control", "East", 0), ("Mens", "East", 1), ("Womens", "East", 0),
+        ("Control", "West", 0), ("Mens", "West", 1), ("Womens", "West", 0),
+    ]
+    for index, (arm, stratum, outcome) in enumerate(assignments):
+        value = "" if include_missing and index == 0 else str(outcome)
+        row = f"{arm},{stratum},{value}" if include_strata else f"{arm},{value}"
+        rows.append(row)
+    return "\n".join(rows) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("design", "has_strata", "expected_scope"),
+    [
+        ("independent", False, "overall_arm_counts"),
+        ("fixed_size", False, "overall_arm_counts"),
+        ("stratified_independent", True, "within_stratum_arm_counts"),
+        ("blocked_fixed_size", True, "within_stratum_arm_counts"),
+    ],
+)
+def test_multi_arm_randomization_inference_supports_each_design(design, has_strata, expected_scope):
+    csv = _randomization_inference_csv(include_strata=has_strata)
+    response = client.post(
+        f"/api/audit?control_arm=Control&allocation_design={design}&randomization_inference=true",
+        files={"file": ("randomization.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()["multi_arm_analysis"]["randomization_inference"]
+    assert result["allocation_design"] == design
+    assert result["conditioning_scope"] == expected_scope
+    assert result["used_method"] == "exact"
+    assert result["assignment_space_size"] >= 1
+    assert 0 <= result["p_value"] <= 1
+    assert result["test_type"] == "omnibus_fisher_sharp_null"
+
+
+def test_multi_arm_randomization_inference_supports_reproducible_monte_carlo():
+    csv = _randomization_inference_csv(include_strata=False)
+    url = (
+        "/api/audit?control_arm=Control&randomization_inference=true"
+        "&randomization_method=monte_carlo&randomization_resamples=499&randomization_seed=77"
+    )
+    first = client.post(url, files={"file": ("randomization.csv", csv, "text/csv")})
+    second = client.post(url, files={"file": ("randomization.csv", csv, "text/csv")})
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    a = first.json()["multi_arm_analysis"]["randomization_inference"]
+    b = second.json()["multi_arm_analysis"]["randomization_inference"]
+    assert a["used_method"] == "monte_carlo"
+    assert a["p_value"] == b["p_value"]
+    assert a["exceedance_count"] == b["exceedance_count"]
+
+
+def test_multi_arm_randomization_inference_rejects_missing_outcomes():
+    csv = _randomization_inference_csv(include_strata=False, include_missing=True)
+    response = client.post(
+        "/api/audit?control_arm=Control&randomization_inference=true",
+        files={"file": ("randomization-missing.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 422
+    assert "fully observed" in response.json()["detail"]
+
+
+def test_randomization_inference_is_rejected_for_two_arm_schema():
+    csv = "assigned_treatment,converted\n0,0\n0,1\n1,0\n1,1\n"
+    response = client.post(
+        "/api/audit?randomization_inference=true",
+        files={"file": ("binary.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 422
+    assert "only for multi-arm" in response.json()["detail"]
