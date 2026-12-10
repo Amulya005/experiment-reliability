@@ -151,6 +151,52 @@ export type MultiArmAnalysis = {
   inference_note: string;
 };
 
+export type ParticipantUnitAudit = {
+  status: 'not_run' | 'detected' | 'not_detected';
+  identifier_column: string;
+  unique_units: number | null;
+  duplicate_identifier_groups: number | null;
+  extra_rows_for_duplicate_identifiers: number | null;
+  conflicting_assignment_groups: number | null;
+  conflicting_stratum_groups: number | null;
+  conflicting_observed_outcome_groups: number | null;
+  exact_duplicate_rows: number | null;
+  severity: string;
+  interpretation: string;
+  recommendation: string;
+  privacy_note: string;
+};
+
+export type SecondOpinionComparison = {
+  contrast: string;
+  crude_effect: number;
+  design_standardized_effect: number;
+  standardized_minus_crude: number;
+  direction_reversal: boolean;
+};
+
+export type SecondOpinion = {
+  status: 'available' | 'not_applicable' | 'not_estimable';
+  effect_scale?: string;
+  comparisons: SecondOpinionComparison[];
+  direction_reversal_count?: number;
+  interpretation: string;
+};
+
+export type ReproducibilityManifest = {
+  manifest_version: string;
+  file_name: string;
+  dataset_sha256: string;
+  manifest_sha256: string;
+  hash_algorithm: string;
+  row_count: number;
+  columns: string[];
+  schema_mode: string;
+  analysis_configuration: Record<string, unknown>;
+  software: Record<string, string>;
+  storage: string;
+};
+
 export type AuditReport = {
   file_name: string;
   rows_received: number;
@@ -203,5 +249,8 @@ export type AuditReport = {
   };
   sensitivity_analysis?: SensitivityAnalysis;
   multi_arm_analysis?: MultiArmAnalysis;
+  participant_unit_audit?: ParticipantUnitAudit;
+  second_opinion?: SecondOpinion;
+  reproducibility_manifest?: ReproducibilityManifest;
   privacy: string;
 };

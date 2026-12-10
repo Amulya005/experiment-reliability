@@ -12,6 +12,9 @@ This schema is mutually exclusive with the legacy two-arm `assigned_treatment` /
 
 ## Statistical procedure
 
+> **Design-aware interpretation:** The pooled Pearson / Newcombe / two-proportion procedures described below apply to `independent` and pooled `fixed_size` analyses. When `allocation_design` is `stratified_independent` or `blocked_fixed_size`, the later **Design-aware treatment-effect inference** section governs: stratum-standardized risk differences, CMH score tests, separate weighted Wald intervals, and a covariance-aware global Wald test are used. Do not interpret the pooled procedure below as the estimator used for those designs.
+
+
 1. **Omnibus comparison:** Pearson chi-square test of independence for observed conversion by assigned arm. The result includes expected cell counts and a sparse-cell caution. The chi-square approximation may be unreliable with small expected counts.
 2. **Planned contrasts:** each non-control arm versus the analyst-selected control. Each contrast includes a risk difference, Newcombe score 95% interval, and two-sided pooled two-proportion z-test. If any expected 2×2 cell is below five, the pairwise test uses two-sided Fisher exact instead. Holm adjustment is applied across the planned treatment-versus-control family.
 3. **Secondary all-pairwise contrasts:** every unordered arm pair, with its own separately Holm-adjusted p-value family. This includes treatment-versus-treatment comparisons and must be described as secondary unless pre-specified otherwise.

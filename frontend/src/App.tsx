@@ -183,12 +183,66 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
   </section>;
 }
 
+function ReliabilityEvidence({ report }: { report: AuditReport }) {
+  const unit = report.participant_unit_audit;
+  const secondOpinion = report.second_opinion;
+  const manifest = report.reproducibility_manifest;
+  const unitStatus = unit?.status === 'detected'
+    ? 'Review required'
+    : unit?.status === 'not_detected'
+      ? 'No repeats detected'
+      : 'Not run';
+  const duplicateGroups = unit?.duplicate_identifier_groups === null || unit?.duplicate_identifier_groups === undefined
+    ? 'Not available'
+    : unit.duplicate_identifier_groups.toLocaleString();
+  const assignmentConflicts = unit?.conflicting_assignment_groups === null || unit?.conflicting_assignment_groups === undefined
+    ? 'Not available'
+    : unit.conflicting_assignment_groups.toLocaleString();
+  const hash = manifest?.dataset_sha256 ?? 'Unavailable';
+
+  return <section className="reliability-evidence">
+    <div className="section-heading findings-heading">
+      <div><span className="step">02A</span><h2>Independent reliability evidence</h2></div>
+      <span className="muted">Unit integrity · estimator comparison · provenance</span>
+    </div>
+    <div className="metric-grid">
+      <Metric label="Participant-unit integrity" value={unitStatus}
+        sub={unit?.interpretation ?? 'No participant-unit audit was returned.'}/>
+      <Metric label="Repeated identifier groups" value={duplicateGroups}
+        sub={unit ? `${unit.extra_rows_for_duplicate_identifiers ?? 0} extra rows · ${unit.exact_duplicate_rows ?? 0} exact duplicate rows` : 'Provide participant_id to run this check'}/>
+      <Metric label="Conflicting assignment groups" value={assignmentConflicts}
+        sub={unit ? `${unit.conflicting_stratum_groups ?? 0} cross-stratum groups · ${unit.conflicting_observed_outcome_groups ?? 0} groups with differing observed outcomes` : 'Identifier values are not exposed'}/>
+      <Metric label="Dataset SHA-256" value={hash.slice(0, 16) + (hash.length > 16 ? '…' : '')}
+        sub={manifest ? `${manifest.row_count.toLocaleString()} rows · ${manifest.schema_mode} schema · full hash in JSON export` : 'No provenance manifest returned'}/>
+    </div>
+    {unit && <div className="method-note">
+      <b>Participant-unit interpretation:</b> {unit.interpretation} {unit.recommendation}
+      <br/><b>Privacy:</b> {unit.privacy_note}
+    </div>}
+    {secondOpinion && <div className="method-note">
+      <b>Crude-versus-standardized second opinion:</b> {secondOpinion.interpretation}
+      {secondOpinion.comparisons.length > 0 && <div className="comparison-list">
+        {secondOpinion.comparisons.map(item => <p key={item.contrast}>
+          <b>{item.contrast}:</b> crude {pp(item.crude_effect)} · standardized {pp(item.design_standardized_effect)}
+          {' · difference '}{pp(item.standardized_minus_crude)}
+          {item.direction_reversal ? ' · direction reversal' : ''}
+        </p>)}
+      </div>}
+    </div>}
+    {manifest && <div className="method-note">
+      <b>Reproducibility manifest:</b> {manifest.hash_algorithm}. The exact uploaded bytes are identified by the hash above.
+      Configuration and software versions are included in the downloadable JSON report. The uploaded CSV is not persisted.
+    </div>}
+  </section>;
+}
+
 export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [alpha, setAlpha] = useState('0.05');
   const [allocation, setAllocation] = useState('0.5');
   const [allocationDesign, setAllocationDesign] = useState<'independent' | 'fixed_size' | 'stratified_independent' | 'blocked_fixed_size'>('independent');
+  const [expectedAllocationByStratum, setExpectedAllocationByStratum] = useState('');
   const [analysisMode, setAnalysisMode] = useState<'two-arm' | 'multi-arm'>('two-arm');
   const [controlArm, setControlArm] = useState('No E-Mail');
   const [expectedArmAllocation, setExpectedArmAllocation] = useState('');
@@ -267,6 +321,18 @@ export default function App() {
     setBusy(true); setError(''); setReport(null);
     const body = new FormData(); body.append('file', file);
     const params = new URLSearchParams({ alpha, expected_allocation_ratio: allocation, allocation_design: allocationDesign });
+    if (expectedAllocationByStratum.trim()) {
+      try {
+        const allocationObject = JSON.parse(expectedAllocationByStratum);
+        if (!allocationObject || Array.isArray(allocationObject) || typeof allocationObject !== 'object') {
+          throw new Error('Expected allocation by stratum must be a JSON object mapping every stratum label to a treatment share.');
+        }
+        params.set('expected_allocation_by_stratum', JSON.stringify(allocationObject));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Invalid per-stratum allocation JSON.');
+        return;
+      }
+    }
     if (sensitivityEnabled && controlRate !== undefined && treatmentRate !== undefined) {
       params.set('control_missing_conversion_rate', String(controlRate / 100));
       params.set('treatment_missing_conversion_rate', String(treatmentRate / 100));
@@ -300,11 +366,11 @@ export default function App() {
         </div>
         <div className="settings analysis-mode"><label>Experiment design<select value={analysisMode} onChange={e => { setAnalysisMode(e.target.value as 'two-arm' | 'multi-arm'); setReport(null); setError(''); }}><option value="two-arm">Two-arm experiment</option><option value="multi-arm">Three-arm / multi-arm experiment</option></select></label></div>
         {analysisMode === 'multi-arm' ? <>
-          <div className="schema"><ShieldCheck size={16}/><span><b>Required:</b> <code>assigned_arm</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_arm</code>, <code>stratum</code> (required for stratified or blocked designs). Include at least three distinct arm labels.</span></div>
+          <div className="schema"><ShieldCheck size={16}/><span><b>Required:</b> <code>assigned_arm</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_arm</code>, <code>stratum</code> (required for stratified or blocked designs), <code>participant_id</code> (enables randomized-unit integrity checks). Include at least three distinct arm labels.</span></div>
           <div className="settings multi-arm-settings"><label>Control arm label<input value={controlArm} onChange={e => setControlArm(e.target.value)} placeholder="Exact label from assigned_arm"/></label><label>Significance level (α)<select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Randomization design<select value={allocationDesign} onChange={e => { setAllocationDesign(e.target.value as typeof allocationDesign); setReport(null); }}><option value="independent">Independent multinomial assignment</option><option value="fixed_size">Fixed total arm counts</option><option value="stratified_independent">Independent assignment within strata</option><option value="blocked_fixed_size">Fixed arm counts within blocks</option></select></label><label>Planned allocation shares (JSON, optional)<textarea rows={3} value={expectedArmAllocation} onChange={e => setExpectedArmAllocation(e.target.value)} placeholder={'{"No E-Mail":0.3333,"Mens E-Mail":0.3333,"Womens E-Mail":0.3334}'} /></label><label className="wide-field">Missing-outcome conversion assumptions (JSON, optional)<textarea rows={3} value={multiArmRates} onChange={e => setMultiArmRates(e.target.value)} placeholder={'{\"No E-Mail\":0.25,\"Mens E-Mail\":0.35,\"Womens E-Mail\":0.40}'} /></label><p className="sensitivity-help wide-field">{allocationDesign === 'independent' ? 'Uses a multinomial goodness-of-fit test across all assigned arms.' : allocationDesign === 'fixed_size' ? 'Compares observed arm counts with exact planned counts derived from the supplied shares; no p-value is calculated.' : allocationDesign === 'stratified_independent' ? 'Requires a nonblank stratum column and tests allocation conditionally within each stratum.' : 'Requires a nonblank stratum column and checks exact planned arm counts within every block; no p-value is calculated.'} Allocation shares must sum to 1. Missing-outcome assumptions must provide a probability from 0 to 1 for every arm. Leave empty to skip that optional analysis.</p></div>
         </> : <>
-          <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code>, <code>stratum</code> (required for stratified or blocked designs)</span></div>
-          <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Randomization design<select value={allocationDesign} onChange={e => { setAllocationDesign(e.target.value as typeof allocationDesign); setReport(null); }}><option value="independent">Independent Bernoulli assignment</option><option value="fixed_size">Fixed total arm counts</option><option value="stratified_independent">Independent assignment within strata</option><option value="blocked_fixed_size">Fixed arm counts within blocks</option></select></label></div><p className="sensitivity-help">{allocationDesign === 'independent' ? 'Uses an exact binomial allocation test under independent Bernoulli assignment.' : allocationDesign === 'fixed_size' ? 'Compares observed total arm counts with deterministic planned counts; no p-value is calculated.' : allocationDesign === 'stratified_independent' ? 'Requires a nonblank stratum column; exact binomial p-values are combined across independent strata.' : 'Requires a nonblank stratum column; exact planned arm counts are checked within each block with no p-value.'}</p>
+          <div className="schema"><ShieldCheck size={16}/><span><b>Required columns:</b> <code>assigned_treatment</code>, <code>converted</code> · <b>Optional:</b> <code>exposed_treatment</code>, <code>stratum</code> (required for stratified or blocked designs), <code>participant_id</code> (enables randomized-unit integrity checks)</span></div>
+          <div className="settings"><label>Expected treatment allocation <select value={allocation} onChange={e => setAllocation(e.target.value)}><option value="0.5">50% treatment / 50% control</option><option value="0.1">10% treatment / 90% control</option><option value="0.2">20% treatment / 80% control</option><option value="0.3">30% treatment / 70% control</option><option value="0.4">40% treatment / 60% control</option></select></label><label>Significance level (α) <select value={alpha} onChange={e => setAlpha(e.target.value)}><option value="0.05">0.05 (5%)</option><option value="0.01">0.01 (1%)</option><option value="0.10">0.10 (10%)</option></select></label><label>Randomization design<select value={allocationDesign} onChange={e => { setAllocationDesign(e.target.value as typeof allocationDesign); setReport(null); }}><option value="independent">Independent Bernoulli assignment</option><option value="fixed_size">Fixed total arm counts</option><option value="stratified_independent">Independent assignment within strata</option><option value="blocked_fixed_size">Fixed arm counts within blocks</option></select></label>{(allocationDesign === 'stratified_independent' || allocationDesign === 'blocked_fixed_size') && <label className="wide-field">Planned treatment shares by stratum (JSON, optional)<textarea rows={2} value={expectedAllocationByStratum} onChange={e => setExpectedAllocationByStratum(e.target.value)} placeholder={'{"East":0.75,"West":0.25}'}/><small>Provide every exact stratum label. When supplied, these shares override the overall ratio for the allocation audit.</small></label>}</div><p className="sensitivity-help">{allocationDesign === 'independent' ? 'Uses an exact binomial allocation test under independent Bernoulli assignment.' : allocationDesign === 'fixed_size' ? 'Compares observed total arm counts with deterministic planned counts; no p-value is calculated.' : allocationDesign === 'stratified_independent' ? 'Requires a nonblank stratum column; exact binomial p-values are combined across independent strata.' : 'Requires a nonblank stratum column; exact planned arm counts are checked within each block with no p-value.'}</p>
           <div className="sensitivity-config"><label className="sensitivity-toggle"><input type="checkbox" checked={sensitivityEnabled} onChange={e => setSensitivityEnabled(e.target.checked)}/><span><b>Run missing-outcome sensitivity analysis</b><small>Optional · evaluates alternative conversion assumptions for missing participants</small></span></label>{sensitivityEnabled && <div className="settings sensitivity-inputs"><label>Assumed conversion among missing control outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 20" value={controlMissingRate} onChange={e => setControlMissingRate(e.target.value)}/></label><label>Assumed conversion among missing treatment outcomes (%)<input type="number" min="0" max="100" step="1" inputMode="decimal" placeholder="e.g. 35" value={treatmentMissingRate} onChange={e => setTreatmentMissingRate(e.target.value)}/></label><p className="sensitivity-help">These are analyst-specified assumptions, not values inferred from the observed data. Both are required to run the analysis.</p></div>}</div>
         </>}
         {error && <div className="error"><CircleAlert size={17}/>{error}</div>}
@@ -315,6 +381,7 @@ export default function App() {
       {report && <section className="results" aria-live="polite">
         <div className="result-heading"><div><div className="eyebrow">02 · AUDIT RESULTS</div><h2>{report.file_name}</h2><p>{report.rows_received.toLocaleString()} rows analyzed · {report.missing_outcomes.toLocaleString()} missing outcomes</p></div><button className="secondary" onClick={downloadReport}><ArrowDownToLine size={16}/> Export JSON</button></div>
         <div className={`status-banner ${report.overall_status}`}><div className="status-symbol">{report.overall_status === 'no_major_issues_detected' ? <CheckCircle2/> : <CircleAlert/>}</div><div><strong>{statusLabel(report.overall_status)}</strong><p>{report.interpretation}</p></div></div>
+        <ReliabilityEvidence report={report}/>
         {report.multi_arm_analysis ? <>
           <MultiArmResults analysis={report.multi_arm_analysis}/>
           <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
