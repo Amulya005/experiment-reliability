@@ -1,0 +1,50 @@
+name: Design-aware statistical calibration
+
+on:
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: Monte Carlo repetitions per scenario
+        required: true
+        default: "500"
+        type: string
+      seed:
+        description: Reproducibility seed
+        required: true
+        default: "20261210"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  calibration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements-core.txt
+      - name: Run design-aware calibration
+        env:
+          BENCHMARK_REPETITIONS: ${{ inputs.repetitions }}
+          BENCHMARK_SEED: ${{ inputs.seed }}
+        run: |
+          python -m src.evaluation.design_aware_calibration \
+            --repetitions "$BENCHMARK_REPETITIONS" \
+            --sample-sizes 1200 6000 \
+            --baselines 0.01 0.10 \
+            --allocation-shares 0.50 0.70 \
+            --seed "$BENCHMARK_SEED" \
+            --output-dir reports/generated/design-aware-calibration
+      - name: Add report to workflow summary
+        run: cat reports/generated/design-aware-calibration/design_aware_calibration_report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload calibration artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-aware-statistical-calibration
+          path: reports/generated/design-aware-calibration/
+          if-no-files-found: error

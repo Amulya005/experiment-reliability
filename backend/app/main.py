@@ -14,6 +14,11 @@ from fastapi.responses import JSONResponse
 
 from src.auditing.audit import audit_experiment
 from src.auditing.multi_arm_audit import audit_multi_arm_experiment
+from src.auditing.independent_audit import (
+    build_independent_second_opinion,
+    build_participant_unit_audit,
+    build_reproducibility_manifest,
+)
 from src.statistics.multi_arm import run_multi_arm_mnar_sensitivity
 from src.statistics.missingness_sensitivity import (
     build_sensitivity_grid,
@@ -21,11 +26,11 @@ from src.statistics.missingness_sensitivity import (
     run_mnar_sensitivity,
 )
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 MAX_ROWS = int(os.getenv("MAX_CSV_ROWS", "250000"))
-BINARY_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment", "stratum"}
-MULTI_ARM_COLUMNS = {"assigned_arm", "converted", "exposed_arm", "stratum"}
+BINARY_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment", "stratum", "participant_id"}
+MULTI_ARM_COLUMNS = {"assigned_arm", "converted", "exposed_arm", "stratum", "participant_id"}
 
 app = FastAPI(
     title="Experiment Reliability API",
@@ -70,6 +75,15 @@ def _validate_frame(frame: pd.DataFrame) -> str:
         raise HTTPException(status_code=413, detail=f"The CSV exceeds the {MAX_ROWS:,}-row limit.")
     if frame.columns.duplicated().any():
         raise HTTPException(status_code=422, detail="The CSV contains duplicate column names.")
+
+    if "participant_id" in frame.columns:
+        participant_ids = frame["participant_id"]
+        if participant_ids.isna().any():
+            raise HTTPException(status_code=422, detail="Column 'participant_id' must contain nonblank randomized-unit identifiers.")
+        participant_ids = participant_ids.astype(str).str.strip()
+        if participant_ids.eq("").any():
+            raise HTTPException(status_code=422, detail="Column 'participant_id' must contain nonblank randomized-unit identifiers.")
+        frame["participant_id"] = participant_ids
 
     is_multi_arm = "assigned_arm" in frame.columns
     if is_multi_arm:
@@ -144,6 +158,7 @@ def health() -> dict[str, str]:
 async def audit_csv(
     file: UploadFile = File(...),
     expected_allocation_ratio: float = Query(0.5, gt=0, lt=1),
+    expected_allocation_by_stratum: str | None = Query(default=None),
     alpha: float = Query(0.05, gt=0, lt=1),
     control_missing_conversion_rate: float | None = Query(default=None, ge=0, le=1),
     treatment_missing_conversion_rate: float | None = Query(default=None, ge=0, le=1),
@@ -195,11 +210,39 @@ async def audit_csv(
         raise HTTPException(status_code=422, detail="The uploaded file is empty.")
 
     try:
-        frame = pd.read_csv(io.BytesIO(raw))
+        frame = pd.read_csv(io.BytesIO(raw), dtype={"participant_id": "string"})
     except (pd.errors.ParserError, UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}") from exc
 
     schema_mode = _validate_frame(frame)
+    allocation_by_stratum = None
+    if expected_allocation_by_stratum is not None:
+        if schema_mode != "binary":
+            raise HTTPException(status_code=422, detail="expected_allocation_by_stratum is supported for binary assigned_treatment data only.")
+        if allocation_design not in {"stratified_independent", "blocked_fixed_size"}:
+            raise HTTPException(status_code=422, detail="expected_allocation_by_stratum requires a stratified or blocked allocation design.")
+        if "stratum" not in frame.columns:
+            raise HTTPException(status_code=422, detail="expected_allocation_by_stratum requires a stratum column.")
+        try:
+            allocation_by_stratum_raw = json.loads(expected_allocation_by_stratum)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=422, detail=f"expected_allocation_by_stratum is invalid JSON: {exc.msg}.") from exc
+        if not isinstance(allocation_by_stratum_raw, dict):
+            raise HTTPException(status_code=422, detail="expected_allocation_by_stratum must be a JSON object mapping every stratum label to a treatment share.")
+        try:
+            allocation_by_stratum = {
+                str(key): float(value) for key, value in allocation_by_stratum_raw.items()
+                if not isinstance(value, bool)
+            }
+            if len(allocation_by_stratum) != len(allocation_by_stratum_raw):
+                raise ValueError("Boolean treatment shares are not valid.")
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Every stratum-specific treatment share must be numeric.") from exc
+        observed_strata = set(frame["stratum"].astype(str).unique())
+        if set(allocation_by_stratum) != observed_strata:
+            raise HTTPException(status_code=422, detail="expected_allocation_by_stratum keys must exactly match the observed stratum labels.")
+        if any(not math.isfinite(value) or not 0 < value < 1 for value in allocation_by_stratum.values()):
+            raise HTTPException(status_code=422, detail="Every stratum-specific treatment share must be finite and between 0 and 1 (exclusive).")
     try:
         if schema_mode == "multi_arm":
             if control_arm is None or not control_arm.strip():
@@ -242,6 +285,7 @@ async def audit_csv(
                 expected_allocation_ratio=expected_allocation_ratio,
                 alpha=alpha,
                 allocation_design=allocation_design,
+                expected_allocation_by_stratum=allocation_by_stratum,
             )
         if sensitivity_requested:
             # Explicit user-supplied assumptions are required; the API never
@@ -267,11 +311,31 @@ async def audit_csv(
     except (ValueError, TypeError, ZeroDivisionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    analysis_configuration = {
+        "alpha": float(alpha),
+        "allocation_design": allocation_design,
+        "strata_column": "stratum",
+        "expected_allocation_ratio": (
+            float(expected_allocation_ratio) if schema_mode == "binary" else None
+        ),
+        "expected_allocation_by_stratum_json": expected_allocation_by_stratum,
+        "control_arm": control_arm,
+        "expected_arm_allocation_json": expected_arm_allocation,
+        "missing_conversion_rates_json": missing_conversion_rates,
+        "control_missing_conversion_rate": control_missing_conversion_rate,
+        "treatment_missing_conversion_rate": treatment_missing_conversion_rate,
+    }
     report.update({
         "file_name": filename,
         "rows_received": int(len(frame)),
         "columns_received": list(frame.columns),
         "missing_outcomes": int(frame["converted"].isna().sum()),
-        "privacy": "Processed in memory; this API does not persist uploaded CSV data.",
+        "participant_unit_audit": build_participant_unit_audit(frame),
+        "second_opinion": build_independent_second_opinion(report, allocation_design),
+        "reproducibility_manifest": build_reproducibility_manifest(
+            raw, filename, frame, schema_mode, analysis_configuration,
+            application_version=APP_VERSION,
+        ),
+        "privacy": "Processed in memory; this API does not persist uploaded CSV data. Participant identifiers are never returned in audit evidence.",
     })
     return JSONResponse(content=_json_safe(report))

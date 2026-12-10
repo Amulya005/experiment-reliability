@@ -2,6 +2,8 @@
 """Transparent, rule-based diagnostics for common experiment-data problems."""
 from __future__ import annotations
 
+import math
+
 import pandas as pd
 from scipy.stats import binomtest, combine_pvalues, fisher_exact
 
@@ -39,6 +41,7 @@ def run_diagnostics(
     missingness_difference_threshold: float = 0.01,
     allocation_design: str = "independent",
     strata_column: str = "stratum",
+    expected_allocation_by_stratum: dict[str, float] | None = None,
 ) -> list[dict]:
     """Run SRM, assignment/exposure, and differential-missingness checks.
 
@@ -97,8 +100,33 @@ def run_diagnostics(
         if (strata == "").any():
             raise ValueError(f"{strata_column} must not contain blank values for {allocation_design}.")
 
-    def planned_binary_counts(total: int) -> dict[int, int]:
-        shares = {0: 1 - expected_allocation_ratio, 1: expected_allocation_ratio}
+    expected_by_stratum = None
+    if expected_allocation_by_stratum is not None:
+        if not uses_strata:
+            raise ValueError(
+                "expected_allocation_by_stratum is only supported for stratified or blocked designs."
+            )
+        if not isinstance(expected_allocation_by_stratum, dict):
+            raise ValueError("expected_allocation_by_stratum must map stratum labels to treatment shares.")
+        try:
+            expected_by_stratum = {
+                str(key): float(value) for key, value in expected_allocation_by_stratum.items()
+            }
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Every stratum-specific treatment share must be numeric.") from exc
+        observed_strata = set(strata.astype(str).unique())
+        if set(expected_by_stratum) != observed_strata:
+            raise ValueError(
+                "expected_allocation_by_stratum keys must exactly match the observed stratum labels."
+            )
+        if any(not math.isfinite(value) or not 0 < value < 1 for value in expected_by_stratum.values()):
+            raise ValueError("Every stratum-specific treatment share must be finite and between 0 and 1.")
+
+    def planned_binary_counts(
+        total: int, treatment_share: float | None = None
+    ) -> dict[int, int]:
+        share = expected_allocation_ratio if treatment_share is None else treatment_share
+        shares = {0: 1 - share, 1: share}
         raw = {arm: total * shares[arm] for arm in (0, 1)}
         counts = {arm: int(raw[arm] // 1) for arm in (0, 1)}
         remainder = total - sum(counts.values())
@@ -138,12 +166,16 @@ def run_diagnostics(
             mask = strata == stratum_value
             stratum_n = int(mask.sum())
             stratum_treatment = int((assignment.loc[mask] == 1).sum())
+            stratum_ratio = (
+                expected_by_stratum[str(stratum_value)]
+                if expected_by_stratum is not None else expected_allocation_ratio
+            )
             stratum_p = float(binomtest(
-                stratum_treatment, n=stratum_n, p=expected_allocation_ratio, alternative="two-sided"
+                stratum_treatment, n=stratum_n, p=stratum_ratio, alternative="two-sided"
             ).pvalue)
             p_values.append(stratum_p)
             per_stratum.append(
-                f"{stratum_value}: {stratum_treatment}/{stratum_n} treatment (expected {expected_allocation_ratio:.2%}; p={stratum_p:.4g})"
+                f"{stratum_value}: {stratum_treatment}/{stratum_n} treatment (expected {stratum_ratio:.2%}; p={stratum_p:.4g})"
             )
         # Fisher's method combines independent stratum-level tests. Clip exact
         # zero values only for numerical stability in the logarithm.
@@ -152,15 +184,30 @@ def run_diagnostics(
         p_value = float(combined_p)
         detected = bool(p_value < alpha)
         evidence = f"Fisher-combined exact binomial allocation checks across {len(per_stratum)} strata (independent assignments); " + "; ".join(per_stratum) + f"; combined p={p_value:.6g}."
-        explanation = "Treatment allocation was tested separately within each stratum using exact binomial tests, then combined with Fisher's method; this assumes independence between strata and the declared common treatment probability."
-        recommendation = "Verify the stratum definition and confirm independent Bernoulli assignment within each stratum at the configured allocation probability."
+        allocation_assumption = (
+            "stratum-specific declared treatment probabilities"
+            if expected_by_stratum is not None else "the declared common treatment probability"
+        )
+        explanation = (
+            "Treatment allocation was tested separately within each stratum using exact binomial tests, "
+            f"then combined with Fisher's method; this assumes independence between strata and {allocation_assumption}."
+        )
+        recommendation = (
+            "Verify the stratum definition and confirm the pre-specified treatment share in every stratum."
+            if expected_by_stratum is not None else
+            "Verify the stratum definition and confirm independent Bernoulli assignment within each stratum at the configured allocation probability."
+        )
     else:  # blocked_fixed_size
         stratum_details = []
         mismatched = []
         for stratum_value in pd.unique(strata):
             mask = strata == stratum_value
             stratum_n = int(mask.sum())
-            planned = planned_binary_counts(stratum_n)
+            stratum_ratio = (
+                expected_by_stratum[str(stratum_value)]
+                if expected_by_stratum is not None else expected_allocation_ratio
+            )
+            planned = planned_binary_counts(stratum_n, stratum_ratio)
             observed = {0: int(((assignment == 0) & mask).sum()), 1: int(((assignment == 1) & mask).sum())}
             if observed != planned:
                 mismatched.append(str(stratum_value))

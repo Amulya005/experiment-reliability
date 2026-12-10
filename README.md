@@ -7,12 +7,23 @@ A reproducible research and engineering project for analyzing randomized experim
 ## What the project does
 
 - **Two-arm analysis:** binary conversion inference by randomized assignment, two-proportion z-test or Fisher exact test under a documented expected-cell screening rule, Newcombe risk-difference interval, and worst-/best-case missing-outcome identification bounds.
-- **Three-arm and multi-arm analysis:** Pearson omnibus test, planned treatment-versus-control contrasts, separate secondary all-pairwise family, and Holm multiplicity adjustment within each family.
+- **Three-arm and multi-arm analysis:** Pearson omnibus test for pooled designs, planned treatment-versus-control contrasts, a separate secondary all-pairwise family, and Holm multiplicity adjustment within each family. Supported stratified/blocked designs use design-standardized arm rates, CMH pairwise tests, weighted Wald intervals, and a covariance-aware global Wald test.
 - **Experiment diagnostics:** assignment allocation, assignment/exposure differences, and differential outcome missingness. Allocation checks are selected according to the declared randomization design; the project does not infer the design from observed counts.
 - **Missing-data sensitivity:** explicit analyst-specified pattern-mixture scenarios and tipping-point analysis; assumptions are shown and are not presented as estimated facts.
 - **Real-data validation:** reproducible Hillstrom profiling, independent inference comparison, duplicate sensitivity, and controlled outcome-dependent missingness stress tests on a copy of the data.
-- **Simulation evaluation:** controlled failure scenarios, repeated-peeking demonstration, and a two-/three-arm calibration benchmark reporting Type I error, power, Holm family-wise error, confidence-interval coverage, bias, RMSE, and Monte Carlo intervals.
+- **Simulation evaluation:** controlled failure scenarios, repeated-peeking demonstration, a pooled two-/three-arm benchmark, and a separate stratified/blocked binary calibration study reporting CMH operating characteristics, confidence-interval coverage, estimability, bias, RMSE, and Monte Carlo intervals.
 - **Full-stack interface:** FastAPI API and React + TypeScript upload/results UI. Uploaded CSVs are processed in memory by the API and are not persisted by the application code.
+
+## Independent reliability and research validation
+
+The project is positioned as an **independent experiment audit and statistical reliability workbench**, not a replacement feature-flag or experiment-delivery platform.
+
+- **Independent unit-integrity audit:** if `participant_id` is supplied and represents the randomized unit, repeated identifiers, cross-stratum reuse and conflicting assignments are flagged. Identifier values are never returned and rows are never silently deduplicated. Binary stratified/blocked allocation checks can use a separate planned treatment share for each stratum.
+- **Crude-versus-standardized second opinion:** for supported stratified and blocked analyses, the API shows crude arm-rate differences beside effects standardized to the assigned-population stratum distribution. This is a descriptive comparison, not a claim that one result is universally superior.
+- **Reproducibility manifest:** each analysis response includes a SHA-256 digest of the exact uploaded file bytes, row/column metadata, analysis configuration, and core software versions. Uploaded CSV contents are not persisted.
+- **Design-aware calibration:** separate Monte Carlo benchmarks evaluate the stratified/blocked binary estimator and three-arm covariance-aware estimator. They report aligned-null Type I error/power, pairwise Holm error where applicable, confidence-interval coverage, estimability/rank, bias, RMSE, and comparison with a crude pooled reference. They test complete outcomes, MCAR, and outcome-dependent missingness.
+
+See [docs/design_aware_calibration_and_reliability.md](docs/design_aware_calibration_and_reliability.md) for the method, assumptions, reproduction command, and claim boundaries.
 
 ## Architecture
 
@@ -110,6 +121,7 @@ See [docs/randomization_designs.md](docs/randomization_designs.md) and [docs/mul
 
 - [Research design and current scope](docs/experiment_design.md)
 - [Statistical calibration protocol](docs/calibration_benchmark_protocol.md)
+- [Design-aware calibration and independent reliability evidence](docs/design_aware_calibration_and_reliability.md)
 - [Existing simulation benchmark methodology](docs/benchmark_methodology.md)
 - [Randomization designs and assumptions](docs/randomization_designs.md)
 - [Hillstrom real-data validation protocol](docs/hillstrom_validation_protocol.md)

@@ -14,6 +14,7 @@ def audit_experiment(
     alpha: float = 0.05,
     allocation_design: str = "independent",
     strata_column: str = "stratum",
+    expected_allocation_by_stratum: dict[str, float] | None = None,
 ) -> dict:
     """Return inference and transparent audit findings.
 
@@ -48,6 +49,7 @@ def audit_experiment(
         alpha=alpha,
         allocation_design=allocation_design,
         strata_column=strata_column,
+        expected_allocation_by_stratum=expected_allocation_by_stratum,
     )
     if inference.get("design_inference_status") == "not_estimable":
         findings.append({

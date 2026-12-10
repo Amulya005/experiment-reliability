@@ -25,6 +25,10 @@ jobs:
         run: python -m pytest -q
       - name: Run calibration benchmark smoke
         run: python -m src.evaluation.calibration_benchmark --repetitions 10 --sample-sizes 400 --baselines 0.10 --seed 20261209 --output-dir reports/ci-calibration-smoke
+      - name: Run design-aware calibration smoke
+        run: python -m src.evaluation.design_aware_calibration --repetitions 5 --sample-sizes 240 --baselines 0.10 --allocation-shares 0.50 --missingness-scenarios complete_outcomes --seed 20261210 --output-dir reports/ci-design-aware-smoke
+      - name: Run multi-arm design-aware calibration smoke
+        run: python -m src.evaluation.multi_arm_design_aware_calibration --repetitions 5 --sample-sizes 1200 --baselines 0.10 --treatment-shares 0.50 --allocation-patterns balanced varying_by_stratum --missingness-scenarios complete_outcomes --seed 20261211 --output-dir reports/ci-multi-arm-design-aware-smoke
 
   frontend-build:
     runs-on: ubuntu-latest
