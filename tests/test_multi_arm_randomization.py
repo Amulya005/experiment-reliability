@@ -99,3 +99,50 @@ def test_validation_requires_three_arms_and_binary_outcomes():
     data.loc[0, "converted"] = 2
     with pytest.raises(ValueError, match="binary 0/1"):
         run_multi_arm_randomization_test(data)
+
+
+def test_randomization_seed_must_be_non_negative():
+    with pytest.raises(ValueError, match="non-negative integer"):
+        run_multi_arm_randomization_test(
+            three_arm_data(), method="monte_carlo", seed=-1, n_resamples=10
+        )
+    with pytest.raises(ValueError, match="non-negative integer"):
+        run_multi_arm_randomization_test(
+            three_arm_data(), method="monte_carlo", seed=True, n_resamples=10
+        )
+
+
+def test_exact_randomization_p_value_matches_independent_brute_force_reference():
+    from itertools import permutations
+    import numpy as np
+
+    data = pd.DataFrame({
+        "assigned_arm": ["Control", "Control", "A", "A", "B", "B"],
+        "converted": [1, 0, 1, 1, 0, 0],
+    })
+    result = run_multi_arm_randomization_test(
+        data, allocation_design="fixed_size", method="exact",
+        max_exact_assignments=100,
+    )
+
+    # Independent reference: enumerate unique permutations of the observed
+    # labels and calculate Pearson's 3x2 statistic directly from cell counts.
+    labels = data["assigned_arm"].tolist()
+    outcomes = data["converted"].to_numpy()
+    candidates = sorted(set(permutations(labels)))
+    observed = result["statistic"]
+    reference_stats = []
+    for candidate in candidates:
+        table = np.asarray([
+            [sum((candidate[i] == arm) and outcomes[i] == 0 for i in range(6)),
+             sum((candidate[i] == arm) and outcomes[i] == 1 for i in range(6))]
+            for arm in ("Control", "A", "B")
+        ], dtype=float)
+        expected = np.outer(table.sum(axis=1), table.sum(axis=0)) / table.sum()
+        valid = expected > 0
+        reference_stats.append(float(np.sum((table[valid] - expected[valid]) ** 2 / expected[valid])))
+
+    tolerance = 1e-12 * max(1.0, abs(observed))
+    reference_p = sum(value >= observed - tolerance for value in reference_stats) / len(reference_stats)
+    assert len(candidates) == result["assignment_space_size"] == 90
+    assert result["p_value"] == pytest.approx(reference_p)
