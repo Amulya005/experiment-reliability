@@ -317,3 +317,12 @@ def test_randomization_inference_is_rejected_for_two_arm_schema():
     )
     assert response.status_code == 422
     assert "only for multi-arm" in response.json()["detail"]
+
+
+def test_randomization_inference_rejects_negative_seed_at_api_boundary():
+    csv = _randomization_inference_csv(include_strata=False)
+    response = client.post(
+        "/api/audit?control_arm=Control&randomization_inference=true&randomization_seed=-1",
+        files={"file": ("randomization.csv", csv, "text/csv")},
+    )
+    assert response.status_code == 422

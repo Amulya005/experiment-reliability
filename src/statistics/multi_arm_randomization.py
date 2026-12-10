@@ -110,8 +110,8 @@ def run_multi_arm_randomization_test(
         raise ValueError("n_resamples must be a positive integer.")
     if isinstance(max_exact_assignments, bool) or not isinstance(max_exact_assignments, int) or max_exact_assignments < 1:
         raise ValueError("max_exact_assignments must be a positive integer.")
-    if isinstance(seed, bool) or not isinstance(seed, int):
-        raise ValueError("seed must be an integer.")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("seed must be a non-negative integer.")
 
     required = {arm_column, outcome_column}
     stratified = allocation_design in {"stratified_independent", "blocked_fixed_size"}

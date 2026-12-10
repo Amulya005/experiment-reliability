@@ -170,7 +170,7 @@ async def audit_csv(
     randomization_inference: bool = Query(default=False),
     randomization_method: str = Query(default="auto"),
     randomization_resamples: int = Query(default=9_999, ge=1, le=1_000_000),
-    randomization_seed: int = Query(default=20261210),
+    randomization_seed: int = Query(default=20261210, ge=0),
     randomization_max_exact_assignments: int = Query(default=100_000, ge=1, le=1_000_000),
 ) -> JSONResponse:
     if not math.isfinite(alpha) or not 0 < alpha < 1:
