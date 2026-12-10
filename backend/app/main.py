@@ -230,6 +230,10 @@ async def audit_csv(
                     control_arm=control_arm.strip(),
                     missing_conversion_rates=missing_rates_map,
                 )
+                if allocation_design in {"stratified_independent", "blocked_fixed_size"}:
+                    report["multi_arm_analysis"]["sensitivity_analysis"]["design_note"] = (
+                        "MNAR sensitivity is a pooled arm-level scenario calculation. It is not a stratum-standardized estimate, p-value, or confidence interval."
+                    )
         else:
             if control_arm is not None or expected_arm_allocation is not None or missing_conversion_rates is not None:
                 raise HTTPException(status_code=422, detail="Multi-arm query parameters require an assigned_arm CSV.")
@@ -256,6 +260,10 @@ async def audit_csv(
                 ),
                 "grid": build_sensitivity_grid(frame),
             }
+            if allocation_design in {"stratified_independent", "blocked_fixed_size"}:
+                report["sensitivity_analysis"]["design_note"] = (
+                    "MNAR sensitivity is a pooled arm-level scenario calculation. It is not a stratum-standardized estimate, p-value, or confidence interval."
+                )
     except (ValueError, TypeError, ZeroDivisionError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

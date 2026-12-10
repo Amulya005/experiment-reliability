@@ -54,6 +54,7 @@ export type TippingPoint = {
 export type SensitivityAnalysis = {
   assumption_scenario: SensitivityScenario;
   tipping_point: TippingPoint;
+  design_note?: string;
   grid: {
     method: string;
     scenario_count: number;
@@ -73,18 +74,28 @@ export type MultiArmComparison = {
   risk_difference: number;
   arm_a_rate: number;
   arm_b_rate: number;
-  ci_low: number;
-  ci_high: number;
+  ci_low: number | null;
+  ci_high: number | null;
   p_value: number;
   holm_adjusted_p_value: number;
   significant_after_holm: boolean;
   test_method: string;
   comparison_family: string;
+  test_null_hypothesis?: string;
+  confidence_interval_method?: string;
+  confidence_interval_status?: string;
+  standard_error?: number;
 };
 
 export type MultiArmAnalysis = {
   control_arm: string;
   alpha: number;
+  allocation_design?: string;
+  strata_column?: string | null;
+  standardization_weights?: Record<string, number> | null;
+  design_inference_status?: 'estimated' | 'not_estimable' | 'not_required';
+  design_inference_note?: string;
+  stratum_details?: Array<Record<string, unknown>> | null;
   arms: Array<{
     arm: string;
     assigned_n: number;
@@ -92,21 +103,24 @@ export type MultiArmAnalysis = {
     missing_n: number;
     conversions: number;
     conversion_rate: number;
+    standardized_conversion_rate?: number;
     missing_rate: number;
     risk_difference_vs_control: number;
-    ci_low_vs_control: number;
-    ci_high_vs_control: number;
+    ci_low_vs_control: number | null;
+    ci_high_vs_control: number | null;
     p_value_vs_control: number;
     holm_adjusted_p_value_vs_control: number;
     relative_lift_vs_control: number | null;
   }>;
   omnibus: {
     method: string;
-    statistic: number;
-    p_value: number;
+    statistic: number | null;
+    p_value: number | null;
     degrees_of_freedom: number;
     significant: boolean;
+    test_status?: string;
     minimum_expected_cell_count: number;
+    expected_cell_counts?: number[][];
     sparse_expected_cells: boolean;
     caution: string;
   };
@@ -120,6 +134,7 @@ export type MultiArmAnalysis = {
     sparse_expected_cells: boolean;
   };
   sensitivity_analysis?: {
+    design_note?: string;
     assumptions: Record<string, number>;
     adjusted_conversion_rates: Record<string, number>;
     comparisons_vs_control: Record<string, {
@@ -165,12 +180,24 @@ export type AuditReport = {
       upper: number;
       interpretation: string;
     };
-    ci_low: number;
-    ci_high: number;
+    ci_low: number | null;
+    ci_high: number | null;
     p_value: number;
     significant: boolean;
     alpha: number;
     test_method: string;
+    allocation_design?: string;
+    strata_column?: string | null;
+    control_crude_rate?: number;
+    treatment_crude_rate?: number;
+    confidence_interval_method?: string;
+    confidence_interval_status?: string;
+    standardization_weights?: Record<string, number> | null;
+    stratum_details?: Array<Record<string, unknown>> | null;
+    inference_note?: string;
+    design_inference_status?: 'estimated' | 'not_estimable' | 'not_required';
+    design_inference_note?: string;
+    test_null_hypothesis?: string;
     control_missing_n: number;
     treatment_missing_n: number;
   };

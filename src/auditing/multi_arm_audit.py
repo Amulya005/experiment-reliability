@@ -8,6 +8,7 @@ import pandas as pd
 from scipy.stats import chi2, chisquare
 
 from src.statistics.multi_arm import run_multi_arm_inference
+from src.statistics.design_aware import DesignInferenceNotEstimable
 
 
 def audit_multi_arm_experiment(
@@ -21,7 +22,23 @@ def audit_multi_arm_experiment(
     allocation_design: str = "independent",
     strata_column: str = "stratum",
 ) -> dict[str, Any]:
-    analysis = run_multi_arm_inference(data, control_arm, alpha, arm_column, outcome_column)
+    try:
+        analysis = run_multi_arm_inference(data, control_arm, alpha, arm_column, outcome_column, allocation_design, strata_column)
+    except DesignInferenceNotEstimable as exc:
+        analysis = run_multi_arm_inference(data, control_arm, alpha, arm_column, outcome_column, "independent", strata_column)
+        analysis["allocation_design"] = allocation_design
+        analysis["strata_column"] = strata_column
+        analysis["design_inference_status"] = "not_estimable"
+        analysis["design_inference_note"] = str(exc)
+        analysis["inference_note"] = (
+            f"DESIGN-ADJUSTED INFERENCE NOT ESTIMABLE for {allocation_design}: {exc} "
+            "The contrasts and global test below are pooled, unadjusted fallback summaries for diagnostic context only. They are not a substitute for design-adjusted inference."
+        )
+    else:
+        analysis["design_inference_status"] = (
+            "estimated" if allocation_design in {"stratified_independent", "blocked_fixed_size"}
+            else "not_required"
+        )
     labels = data[arm_column].astype(str).str.strip()
     arms = list(analysis_arm["arm"] for analysis_arm in analysis["arms"])
     findings = []
@@ -33,6 +50,15 @@ def audit_multi_arm_experiment(
             "potential_impact": impact, "recommendation": recommendation,
             "p_value": p_value,
         })
+
+    if analysis.get("design_inference_status") == "not_estimable":
+        add(
+            "DESIGN_AWARE_INFERENCE", "not_run", "high",
+            analysis["design_inference_note"],
+            "The selected stratified or blocked estimator could not be calculated because arm-by-stratum support was insufficient.",
+            "Pooled fallback estimates do not account for the selected randomization strata and must not be interpreted as design-adjusted effects.",
+            "Check arm assignment and outcome coverage in each stratum; obtain adequate support or use a pre-specified method appropriate to the observed design.",
+        )
 
     supported_designs = {"independent", "fixed_size", "stratified_independent", "blocked_fixed_size"}
     if allocation_design not in supported_designs:

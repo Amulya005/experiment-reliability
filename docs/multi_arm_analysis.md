@@ -53,3 +53,17 @@ The API accepts `allocation_design` with four options for both binary two-arm an
 - `blocked_fixed_size`: requires a nonblank `stratum` block column and compares exact planned counts within each block; no p-value is computed.
 
 For two-arm input, `expected_allocation_ratio` supplies the planned treatment share. For multi-arm input, use an explicit `expected_arm_allocation` map. Fixed-size planned counts use documented largest-remainder apportionment from the supplied shares; verify that this convention matches the actual assignment protocol. These checks are not suitable for clustered, covariate-adaptive, rerandomized, unequal-probability, or time-varying designs without a dedicated method. See [randomization_designs.md](randomization_designs.md).
+
+## Design-aware treatment-effect inference
+
+For `stratified_independent` and `blocked_fixed_size`, the app now standardizes each arm's complete-case conversion rates across strata using each stratum's share of the full assigned population (`N_h / N`). Planned treatment-versus-control and secondary all-pairwise contrasts use weighted risk differences. Pairwise p-values use Cochran-Mantel-Haenszel score tests of no within-stratum arm/outcome association; confidence intervals use a separate stratified weighted-risk-difference Wald variance. Under effect heterogeneity, the CMH null is not generally identical to a zero weighted-average risk difference. The global omnibus test is a covariance-aware Wald test that accounts for the shared control arm.
+
+Every arm must have at least two observed outcomes in every stratum. Incomplete arm-by-stratum support is rejected, not silently removed. For `blocked_fixed_size`, the stratified Neyman variance omits the unidentifiable treatment-effect variance term and is conservative under the stated design. Sparse expected cells or small blocks require caution. The pooled arm-level MNAR scenario outputs are not stratum-standardized estimates or inferential tests.
+
+### When design-adjusted inference is not estimable
+
+If any analyzed arm is absent from a stratum or has fewer than two observed outcomes in an arm/stratum cell, design-adjusted inference is not estimable. The audit endpoint continues to return allocation diagnostics and a visibly labeled pooled fallback for context only, setting `design_inference_status=not_estimable`. The pooled fallback is not a substitute for design-adjusted inference. Missing or blank stratum labels remain input validation errors.
+
+### Rank-deficient covariance handling
+
+The multi-arm global Wald test checks whether the estimated contrast vector lies in the column space of its estimated covariance matrix before applying a pseudoinverse. If any estimated contrast component lies in a zero-variance direction, the global statistic and p-value are reported as not estimable rather than silently projecting that component away. When the covariance is rank-deficient but the effect vector lies in its column space, the test uses the numerical covariance rank as its degrees of freedom and labels the result accordingly. A zero-rank covariance remains explicitly degenerate.

@@ -57,3 +57,19 @@ For multi-arm input, use `expected_arm_allocation={"Control":0.3333,"Mens":0.333
 - `blocked_fixed_size`: exact planned treatment/control counts are checked within each block; no p-value.
 
 For fixed-size two-arm apportionment, ties in fractional remainders are resolved control-first for reproducibility. These checks derive planned counts from the observed frame size and supplied shares; they cannot detect assignment records that are entirely absent unless an authoritative planned total or roster is separately reconciled.
+
+## Design-aware treatment-effect inference
+
+Selecting `stratified_independent` or `blocked_fixed_size` now changes the treatment-effect estimator as well as the allocation diagnostic. The analysis computes each arm's complete-case conversion rate separately inside every stratum, then standardizes those rates using `N_h / N`, where `N_h` is the number of all assigned participants in stratum `h` and `N` is the full assigned population. The primary effect is the weighted treatment-minus-control risk difference. The same weights are used for worst-/best-case missing-outcome identification bounds.
+
+Every analyzed arm must have at least one assigned participant and at least two observed outcomes in every stratum. The service rejects incomplete arm-by-stratum support instead of silently dropping a stratum or changing the target population. The target is the sample's assigned-population stratum distribution; it is not a user-supplied external population weight.
+
+Pairwise p-values use a two-sided Cochran-Mantel-Haenszel score test, conditioning on within-stratum margins. Its null is no within-stratum arm/outcome association. Confidence intervals are separate normal-approximation intervals for the weighted risk difference, using the sum of squared stratum weights times arm-specific sample variances divided by observed arm counts. Under effect heterogeneity, the CMH null is not generally identical to a zero weighted-average risk difference; the p-value and confidence interval are distinct inferential summaries, not algebraic inverses. Sparse expected cells and small strata require caution; this is not a substitute for a pre-specified exact randomization procedure where one is required.
+
+For `blocked_fixed_size`, the interval variance uses a stratified Neyman-style estimator and omits the unidentifiable within-block treatment-effect variance term; that omission is conservative under the stated design. For multi-arm experiments, each planned contrast uses the same pairwise CMH/Wald approach. The global treatment-versus-control test is a covariance-aware Wald test whose covariance matrix includes the shared-control contribution across contrasts.
+
+`independent` and pooled `fixed_size` modes retain the existing pooled complete-case estimator. The app does not infer strata, block definitions, or target weights. Verify that the uploaded `stratum` column matches the pre-specified randomization protocol. The optional MNAR sensitivity outputs remain pooled arm-level scenario point estimates; they are not stratum-standardized inference.
+
+### When design-adjusted inference is not estimable
+
+If an analyzed arm is absent from a stratum or has fewer than two observed outcomes in an arm/stratum cell, the lower-level design-aware estimator raises `DesignInferenceNotEstimable`. The audit endpoint preserves allocation and data-quality diagnostics and returns an explicitly labeled pooled fallback for context only, setting `design_inference_status=not_estimable`. The pooled fallback is not design-adjusted evidence and must not be used as a substitute for the pre-specified stratified or blocked analysis. Missing or blank stratum labels remain input validation errors, not fallback conditions.

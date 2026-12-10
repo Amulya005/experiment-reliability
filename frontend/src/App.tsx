@@ -15,6 +15,8 @@ import type { AuditReport, Finding, MultiArmAnalysis, SensitivityAnalysis } from
 const API_URL = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || 'http://localhost:8000');
 const pct = (value: number) => `${(value * 100).toFixed(2)}%`;
 const pp = (value: number) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2)} pp`;
+const pText = (value: number | null) => value === null ? 'Not estimable' : value.toPrecision(3);
+const ciText = (low: number | null, high: number | null) => low === null || high === null ? 'Not estimable' : `${pp(low)} to ${pp(high)}`;
 
 function statusLabel(status: AuditReport['overall_status']) {
   if (status === 'review_required') return 'Review required';
@@ -110,7 +112,7 @@ function SensitivityResults({ analysis }: { analysis: SensitivityAnalysis }) {
     </div>
     <SensitivityHeatmap analysis={analysis}/>
     <p className="sensitivity-caveat">
-      {analysis.assumption_scenario.inference_note} The grid cells are scenario-based point estimates, not p-values, confidence intervals, or an automatic correction for missing data. Assumptions must be justified using subject-matter knowledge and sensitivity analysis.
+      {analysis.assumption_scenario.inference_note} {analysis.design_note ?? ''} The grid cells are scenario-based point estimates, not p-values, confidence intervals, or an automatic correction for missing data. Assumptions must be justified using subject-matter knowledge and sensitivity analysis.
     </p>
   </section>;
 }
@@ -147,23 +149,24 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
   const sensitivity = analysis.sensitivity_analysis;
   return <section className="multi-arm-results">
     <div className="section-heading findings-heading"><div><span className="step">02</span><h2>Three-arm experiment analysis</h2></div><span className="muted">Control: {analysis.control_arm}</span></div>
+    {analysis.design_inference_status === 'not_estimable' && <div className="tipping-note"><b>Design-adjusted inference unavailable</b><p>{analysis.design_inference_note} The pooled results below are exploratory context only.</p></div>}
     <div className="metric-grid">
-      <Metric label="Omnibus chi-square p-value" value={analysis.omnibus.p_value.toPrecision(3)} sub={`${analysis.omnibus.degrees_of_freedom} degrees of freedom · ${analysis.omnibus.significant ? 'Evidence of differences across arms' : 'No omnibus difference detected'}`}/>
+      <Metric label={analysis.omnibus.method === 'stratified_wald_omnibus' ? "Design-adjusted omnibus p-value" : "Omnibus chi-square p-value"} value={pText(analysis.omnibus.p_value)} sub={`${analysis.omnibus.degrees_of_freedom} degrees of freedom · ${analysis.omnibus.p_value === null ? 'Test not estimable' : analysis.omnibus.significant ? 'Evidence of differences across arms' : 'No omnibus difference detected'}`}/>
       <Metric label="Minimum expected cell" value={analysis.omnibus.minimum_expected_cell_count.toFixed(1)} sub={analysis.omnibus.sparse_expected_cells ? 'Sparse-cell caution applies' : 'All expected cells at least five'}/>
     </div>
     <p className="sensitivity-caveat">{analysis.omnibus.caution} The omnibus test does not identify which arms differ; consult the multiplicity-adjusted contrasts below.</p>
     <h3 className="multi-arm-subheading">Conversion by randomized arm</h3>
-    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Assigned arm</th><th>Assigned</th><th>Observed</th><th>Missing</th><th>Conversions</th><th>Conversion rate</th><th>Risk difference vs control</th></tr></thead><tbody>
-      {analysis.arms.map(arm => <tr key={arm.arm}><th>{arm.arm}{arm.arm === analysis.control_arm ? ' (control)' : ''}</th><td>{arm.assigned_n.toLocaleString()}</td><td>{arm.observed_n.toLocaleString()}</td><td>{arm.missing_n.toLocaleString()}</td><td>{arm.conversions.toLocaleString()}</td><td>{pct(arm.conversion_rate)}</td><td>{pp(arm.risk_difference_vs_control)}</td></tr>)}
+    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Assigned arm</th><th>Assigned</th><th>Observed</th><th>Missing</th><th>Conversions</th><th>Crude conversion rate</th><th>{analysis.design_inference_status === 'not_estimable' ? 'Design-adjusted rate' : 'Standardized rate'}</th><th>Risk difference vs control</th></tr></thead><tbody>
+      {analysis.arms.map(arm => <tr key={arm.arm}><th>{arm.arm}{arm.arm === analysis.control_arm ? ' (control)' : ''}</th><td>{arm.assigned_n.toLocaleString()}</td><td>{arm.observed_n.toLocaleString()}</td><td>{arm.missing_n.toLocaleString()}</td><td>{arm.conversions.toLocaleString()}</td><td>{pct(arm.conversion_rate)}</td><td>{analysis.design_inference_status === 'not_estimable' ? 'Not estimable' : pct(arm.standardized_conversion_rate ?? arm.conversion_rate)}</td><td>{pp(arm.risk_difference_vs_control)}</td></tr>)}
     </tbody></table></div>
     <h3 className="multi-arm-subheading">Planned treatment vs control contrasts</h3>
-    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>Newcombe 95% CI</th><th>Raw p</th><th>Holm p</th><th>Test</th></tr></thead><tbody>
-      {analysis.planned_control_comparisons.map(item => <tr key={item.arm_a}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{pp(item.ci_low)} to {pp(item.ci_high)}</td><td>{item.p_value.toPrecision(3)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td><td>{item.test_method.replaceAll('_', ' ')}</td></tr>)}
+    <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>{analysis.design_inference_status === 'estimated' ? 'Stratified Wald 95% CI' : 'Newcombe 95% CI'}</th><th>Raw p</th><th>Holm p</th><th>Test</th></tr></thead><tbody>
+      {analysis.planned_control_comparisons.map(item => <tr key={item.arm_a}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{ciText(item.ci_low, item.ci_high)}</td><td>{item.p_value.toPrecision(3)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td><td>{item.test_method.replaceAll('_', ' ')}</td></tr>)}
     </tbody></table></div>
     <p className="sensitivity-caveat">The treatment-vs-control family is Holm-adjusted across all non-control arms. The following all-pairwise family is a separate, secondary family with its own Holm adjustment.</p>
     <h3 className="multi-arm-subheading">All pairwise comparisons (secondary)</h3>
     <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>95% CI</th><th>Holm p</th></tr></thead><tbody>
-      {analysis.all_pairwise_secondary_comparisons.map(item => <tr key={`${item.arm_a}-${item.arm_b}`}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{pp(item.ci_low)} to {pp(item.ci_high)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td></tr>)}
+      {analysis.all_pairwise_secondary_comparisons.map(item => <tr key={`${item.arm_a}-${item.arm_b}`}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{ciText(item.ci_low, item.ci_high)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td></tr>)}
     </tbody></table></div>
     <div className="tipping-note"><b>Missingness across arms</b><p>{Object.entries(analysis.missingness_comparison.rates_by_arm).map(([arm, rate]) => `${arm}: ${pct(rate)}`).join(' · ')} · range {pct(analysis.missingness_comparison.absolute_rate_range)} · {analysis.missingness_comparison.p_value === null ? 'no missingness test needed' : `p=${analysis.missingness_comparison.p_value.toPrecision(3)}`}</p></div>
     {sensitivity && <>
@@ -174,7 +177,7 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
         {Object.entries(sensitivity.comparisons_vs_control).map(([arm, result]) => <tr key={arm}><th>{arm}</th><td>{pp(result.risk_difference_vs_control)}</td><td>{result.tipping_point.treatment_missing_conversion_rate_at_zero_effect === null ? result.tipping_point.status.replaceAll('_', ' ') : pct(result.tipping_point.treatment_missing_conversion_rate_at_zero_effect)}</td><td>{sensitivity.pairwise_grids[arm]?.scenario_count ?? 0}</td></tr>)}
       </tbody></table></div>
       {Object.entries(sensitivity.pairwise_grids).map(([arm, grid]) => <MultiArmSensitivityGridView key={arm} arm={arm} grid={grid}/>)}
-      <p className="sensitivity-caveat">{sensitivity.inference_note} Each 11 × 11 grid varies the control and one treatment-arm assumption; the other arm's assumptions do not enter that pairwise contrast.</p>
+      <p className="sensitivity-caveat">{sensitivity.inference_note} {sensitivity.design_note ?? ''} Each 11 × 11 grid varies the control and one treatment-arm assumption; the other arm's assumptions do not enter that pairwise contrast.</p>
     </>}
     <p className="method-note">{analysis.inference_note}</p>
   </section>;
@@ -318,17 +321,18 @@ export default function App() {
           <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
         </> : report.inference ? <>
         <div className="metric-grid">
-          <Metric label="Complete-case effect" value={pp(report.inference.complete_case_effect)} sub={`${((1 - report.inference.alpha) * 100).toFixed(0)}% CI ${pp(report.inference.ci_low)} to ${pp(report.inference.ci_high)} · observed outcomes only`}/>
+          <Metric label={report.inference.estimate_label} value={pp(report.inference.complete_case_effect)} sub={`${((1 - report.inference.alpha) * 100).toFixed(0)}% CI ${ciText(report.inference.ci_low, report.inference.ci_high)} · observed outcomes only`}/>
           <Metric label="P-value" value={report.inference.p_value.toPrecision(3)} sub={`α = ${report.inference.alpha.toFixed(2)} · ${report.inference.significant ? 'Statistically significant' : 'Not statistically significant'}`}/>
-          <Metric label="Control conversion" value={pct(report.inference.control_rate)} sub={`${report.inference.control_conversions} / ${report.inference.control_n} observed`}/>
-          <Metric label="Treatment conversion" value={pct(report.inference.treatment_rate)} sub={`${report.inference.treatment_conversions} / ${report.inference.treatment_n} observed`}/>
+          <Metric label={report.inference.design_inference_status === 'estimated' ? 'Standardized control conversion' : 'Control conversion'} value={pct(report.inference.control_rate)} sub={`${report.inference.control_conversions} / ${report.inference.control_n} observed · crude ${pct(report.inference.control_crude_rate ?? report.inference.control_rate)}`}/>
+          <Metric label={report.inference.design_inference_status === 'estimated' ? 'Standardized treatment conversion' : 'Treatment conversion'} value={pct(report.inference.treatment_rate)} sub={`${report.inference.treatment_conversions} / ${report.inference.treatment_n} observed · crude ${pct(report.inference.treatment_crude_rate ?? report.inference.treatment_rate)}`}/>
         </div>
         <div className="metric-grid">
           <Metric label="Missing-outcome effect bounds" value={`${pp(report.inference.missing_outcome_bounds.lower)} to ${pp(report.inference.missing_outcome_bounds.upper)}`} sub="Worst-/best-case identification bounds; not a confidence interval"/>
           <Metric label="Control randomized" value={report.inference.control_assigned_n.toLocaleString()} sub={`${report.inference.control_n.toLocaleString()} observed · ${report.inference.control_missing_n.toLocaleString()} missing`}/>
           <Metric label="Treatment randomized" value={report.inference.treatment_assigned_n.toLocaleString()} sub={`${report.inference.treatment_n.toLocaleString()} observed · ${report.inference.treatment_missing_n.toLocaleString()} missing`}/>
         </div>
-        <div className="method-note"><b>Inference method:</b> {report.inference.test_method.replaceAll('_', ' ')} · Two-sided test. The estimate, test, and Newcombe confidence interval use observed outcomes only, grouped by randomized assignment. Missing-outcome bounds use all randomized participants and extreme assumptions about missing binary outcomes; they are not confidence limits.</div>
+        {report.inference.design_inference_status === 'not_estimable' && <div className="tipping-note"><b>Design-adjusted inference unavailable</b><p>{report.inference.design_inference_note} The pooled results below are exploratory context only and must not be interpreted as design-adjusted estimates.</p></div>}
+        <div className="method-note"><b>Inference method:</b> {report.inference.test_method.replaceAll('_', ' ')} · {report.inference.inference_note ?? 'The estimate, test, and confidence interval use observed outcomes grouped by randomized assignment.'} Missing-outcome bounds use all randomized participants and extreme assumptions about missing binary outcomes; they are not confidence limits.</div>
         <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
         <div className="finding-list">{report.findings.map(f => <FindingCard key={f.id} finding={f}/>)}</div>
         {report.sensitivity_analysis && <SensitivityResults analysis={report.sensitivity_analysis}/>}
