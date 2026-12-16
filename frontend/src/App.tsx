@@ -147,11 +147,19 @@ function MultiArmSensitivityGridView({ arm, grid }: {
 
 function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
   const sensitivity = analysis.sensitivity_analysis;
+  const meta = analysis.omnibus.reliability;
+  const unavailable = analysis.design_inference_status === 'not_estimable';
+  const degenerate = meta?.status === 'degenerate' || analysis.omnibus.test_status?.startsWith('degenerate') ||
+    analysis.omnibus.method === 'degenerate_no_outcome_variation';
+  const message = unavailable || analysis.omnibus.p_value === null || meta?.status === 'unavailable' ? 'Design-adjusted test unavailable' : degenerate ?
+    'No informative test. Equivalence has not been established.' :
+    meta?.status === 'caution' ? 'Interpret with caution. Review the diagnostics below.' :
+    analysis.omnibus.significant ? 'Evidence of differences across arms' : 'No rejection. This does not establish equivalence.';
   return <section className="multi-arm-results">
     <div className="section-heading findings-heading"><div><span className="step">02</span><h2>Three-arm experiment analysis</h2></div><span className="muted">Control: {analysis.control_arm}</span></div>
     {analysis.design_inference_status === 'not_estimable' && <div className="tipping-note"><b>Design-adjusted inference unavailable</b><p>{analysis.design_inference_note} The pooled results below are exploratory context only.</p></div>}
     <div className="metric-grid">
-      <Metric label={analysis.omnibus.method === 'stratified_wald_omnibus' ? "Design-adjusted omnibus p-value" : "Omnibus chi-square p-value"} value={pText(analysis.omnibus.p_value)} sub={`${analysis.omnibus.degrees_of_freedom} degrees of freedom · ${analysis.omnibus.p_value === null ? 'Test not estimable' : analysis.omnibus.significant ? 'Evidence of differences across arms' : 'No omnibus difference detected'}`}/>
+      <Metric label={analysis.omnibus.method === 'stratified_wald_omnibus' ? "Design-adjusted omnibus p-value" : "Omnibus chi-square p-value"} value={unavailable || meta?.status === 'unavailable' || degenerate ? 'Unavailable' : pText(analysis.omnibus.p_value)} sub={message}/>
       <Metric label="Minimum expected cell" value={analysis.omnibus.minimum_expected_cell_count.toFixed(1)} sub={analysis.omnibus.sparse_expected_cells ? 'Sparse-cell caution applies' : 'All expected cells at least five'}/>
     </div>
     <p className="sensitivity-caveat">{analysis.omnibus.caution} The omnibus test does not identify which arms differ; consult the multiplicity-adjusted contrasts below.</p>
@@ -162,12 +170,12 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
     </tbody></table></div>
     <h3 className="multi-arm-subheading">Planned treatment vs control contrasts</h3>
     <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>{analysis.design_inference_status === 'estimated' ? 'Stratified Wald 95% CI' : 'Newcombe 95% CI'}</th><th>Raw p</th><th>Holm p</th><th>Test</th></tr></thead><tbody>
-      {analysis.planned_control_comparisons.map(item => <tr key={item.arm_a}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{ciText(item.ci_low, item.ci_high)}</td><td>{item.p_value.toPrecision(3)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td><td>{item.test_method.replaceAll('_', ' ')}</td></tr>)}
+      {analysis.planned_control_comparisons.map(item => <tr key={item.arm_a}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{unavailable ? 'Unavailable' : ciText(item.ci_low, item.ci_high)}</td><td>{unavailable || item.reliability?.status === 'degenerate' ? 'Unavailable' : item.p_value.toPrecision(3)}</td><td>{unavailable || item.reliability?.status === 'degenerate' ? 'Unavailable' : item.holm_adjusted_p_value.toPrecision(3)}</td><td>{item.test_method.replaceAll('_', ' ')}</td></tr>)}
     </tbody></table></div>
     <p className="sensitivity-caveat">The treatment-vs-control family is Holm-adjusted across all non-control arms. The following all-pairwise family is a separate, secondary family with its own Holm adjustment.</p>
     <h3 className="multi-arm-subheading">All pairwise comparisons (secondary)</h3>
     <div className="table-scroll"><table className="multi-arm-table"><thead><tr><th>Contrast</th><th>Risk difference</th><th>95% CI</th><th>Holm p</th></tr></thead><tbody>
-      {analysis.all_pairwise_secondary_comparisons.map(item => <tr key={`${item.arm_a}-${item.arm_b}`}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{ciText(item.ci_low, item.ci_high)}</td><td>{item.holm_adjusted_p_value.toPrecision(3)}</td></tr>)}
+      {analysis.all_pairwise_secondary_comparisons.map(item => <tr key={`${item.arm_a}-${item.arm_b}`}><th>{item.arm_a} vs {item.arm_b}</th><td>{pp(item.risk_difference)}</td><td>{unavailable ? 'Unavailable' : ciText(item.ci_low, item.ci_high)}</td><td>{unavailable || item.reliability?.status === 'degenerate' ? 'Unavailable' : item.holm_adjusted_p_value.toPrecision(3)}</td></tr>)}
     </tbody></table></div>
     <div className="tipping-note"><b>Missingness across arms</b><p>{Object.entries(analysis.missingness_comparison.rates_by_arm).map(([arm, rate]) => `${arm}: ${pct(rate)}`).join(' · ')} · range {pct(analysis.missingness_comparison.absolute_rate_range)} · {analysis.missingness_comparison.p_value === null ? 'no missingness test needed' : `p=${analysis.missingness_comparison.p_value.toPrecision(3)}`}</p></div>
     {sensitivity && <>
@@ -185,17 +193,21 @@ function MultiArmResults({ analysis }: { analysis: MultiArmAnalysis }) {
 }
 
 function RandomizationInferenceResults({ result }: { result: NonNullable<MultiArmAnalysis["randomization_inference"]> }) {
+  const space = result.assignment_space_decimal ?? result.assignment_space_size;
   return <section className="method-note" aria-live="polite">
     <div className="section-heading findings-heading">
       <div><span className="step">02B</span><h2>Design-preserving randomization inference</h2></div>
       <span className="muted">{result.used_method.replaceAll("_", " ")}</span>
     </div>
     <div className="metric-grid">
-      <Metric label="Conditional randomization p-value" value={pText(result.p_value)}
-        sub={`α = ${result.alpha.toFixed(2)} · ${result.significant ? "Significant under the sharp null" : "Not significant under the sharp null"}`}/>
+      <Metric label="Conditional randomization p-value" value={result.reliability?.status === 'degenerate' ? 'Uninformative' : pText(result.p_value)}
+        sub={result.reliability?.status === 'degenerate' ? 'Constant statistic. No evidence of equivalence.' :
+          result.reliability?.status === 'caution' ? 'All sampled statistics tied. Interpret with caution.' : `α = ${result.alpha.toFixed(2)} · ${result.significant ? "Significant under the sharp null" : "Not significant under the sharp null"}`}/>
       <Metric label="Omnibus statistic" value={result.statistic.toFixed(4)}
         sub={result.statistic_name.replaceAll("_", " ")}/>
-      <Metric label="Assignment space" value={result.assignment_space_size.toLocaleString()}
+      <Metric label="Assignment space" value={typeof space === 'string' ?
+        `${space[0]}.${space.slice(1, 4)}... x 10^${space.length - 1}` :
+        space.toLocaleString()}
         sub={`${result.enumerated_or_sampled_assignments.toLocaleString()} assignments evaluated`}/>
       <Metric label="P-value calculation" value={result.p_value_method.replaceAll("_", " ")}
         sub={result.used_method === "monte_carlo" ? `Seed ${result.seed} · ${result.exceedance_count} exceedances` : `${result.exceedance_count} assignments at least as extreme`}/>

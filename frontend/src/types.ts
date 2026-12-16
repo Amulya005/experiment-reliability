@@ -68,7 +68,17 @@ export type SensitivityAnalysis = {
 };
 
 
+type Reliability = {
+  status: "asymptotic" | "caution" | "unavailable" | "degenerate" | "exact" | "monte_carlo";
+  target: string;
+  reference: string;
+  reason_codes: string[];
+  inferential_p_value: number | null;
+  equivalence_test: false;
+};
+
 export type MultiArmComparison = {
+  reliability?: Reliability;
   arm_a: string;
   arm_b: string;
   risk_difference: number;
@@ -88,6 +98,7 @@ export type MultiArmComparison = {
 };
 
 export type RandomizationInference = {
+  reliability?: Reliability;
   method: string;
   test_type: string;
   statistic_name: string;
@@ -101,7 +112,8 @@ export type RandomizationInference = {
   design_assumption_warning: string;
   arms: string[];
   counts_by_group: Record<string, Record<string, number>>;
-  assignment_space_size: number;
+  assignment_space_size: number | string;
+  assignment_space_decimal?: string;
   enumerated_or_sampled_assignments: number;
   exceedance_count: number;
   seed: number | null;
@@ -139,6 +151,7 @@ export type MultiArmAnalysis = {
     relative_lift_vs_control: number | null;
   }>;
   omnibus: {
+    reliability?: Reliability;
     method: string;
     statistic: number | null;
     p_value: number | null;

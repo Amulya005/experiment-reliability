@@ -11,6 +11,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from src.statistics.reliability import reliability
+
 import numpy as np
 import pandas as pd
 from scipy.stats import chi2, norm
@@ -128,6 +130,7 @@ def _cmh_score_test(
         z_statistic = 0.0 if abs(score) <= 1e-12 else None
         p_value = 1.0 if abs(score) <= 1e-12 else 0.0
     return {
+        "informative": bool(variance > 0),
         "statistic": statistic,
         "z_statistic": z_statistic,
         "p_value": p_value,
@@ -182,6 +185,15 @@ def _weighted_contrast(
         ci_low = None
         ci_high = None
     test = _cmh_score_test(records, arm_a, arm_b)
+    reasons = []
+    if test["sparse_expected_cells"]:
+        reasons.append("sparse_expected_cells")
+    if any(r["arms"][a]["missing_n"] for r in records for a in (arm_a, arm_b)):
+        reasons.append("missing_outcomes")
+    if any(r["arms"][a]["variance_of_mean"] == 0 for r in records for a in (arm_a, arm_b)):
+        reasons.append("constant_cells")
+    if not test["informative"]:
+        reasons.append("zero_score_variance")
     return {
         "arm_a": arm_a,
         "arm_b": arm_b,
@@ -192,6 +204,8 @@ def _weighted_contrast(
         "ci_low": None if ci_low is None else float(ci_low),
         "ci_high": None if ci_high is None else float(ci_high),
         "p_value": test["p_value"],
+        "reliability": reliability("within_stratum_association", test["p_value"], reasons,
+                                   degenerate=not test["informative"]),
         "test_method": "stratified_cmh_score_test",
         "test_null_hypothesis": "No within-stratum association between assigned arm and observed binary outcome.",
         "confidence_interval_method": "stratified_weighted_risk_difference_wald",
@@ -333,6 +347,36 @@ def stratified_multi_arm_inference(
         caution_parts.append("At least one within-stratum expected outcome cell is below five; interpret asymptotic tests cautiously.")
     else:
         caution_parts.append("All within-stratum expected outcome cells are at least five.")
+    constant_cells = sum(
+        cell["variance_of_mean"] == 0
+        for record in records for cell in record["arms"].values()
+    )
+    reasons = []
+    if sparse:
+        reasons.append("sparse_expected_cells")
+    if rank < covariance_dimension:
+        reasons.append("rank_deficient")
+    if rank == 0:
+        reasons.append("zero_covariance")
+    if not effect_in_estimable_space:
+        reasons.append("outside_covariance_space")
+    if any(cell["missing_n"] for record in records for cell in record["arms"].values()):
+        reasons.append("missing_outcomes")
+        caution_parts.append("Complete-case inference requires defensible missingness assumptions.")
+    if constant_cells:
+        reasons.append("constant_cells")
+        caution_parts.append(
+            f"{constant_cells} arm-by-stratum cells have constant outcomes and contribute "
+            "zero estimated within-cell variance. This does not establish zero uncertainty."
+        )
+    if sparse or constant_cells or rank < covariance_dimension:
+        caution_parts.append(
+            "The asymptotic Wald test of zero weighted risk differences can reject too "
+            "often even at full rank. Wald intervals may undercover. With complete outcomes "
+            "and exchangeable assignments within each randomization group conditional on "
+            "arm counts, the separate randomization test targets Fisher's sharp null "
+            "of no effect for any unit, a stronger hypothesis."
+        )
     if test_status == "not_estimable_effect_outside_covariance_space":
         caution_parts.append(
             "The observed contrast vector has a component outside the estimated covariance column space; "
@@ -350,6 +394,9 @@ def stratified_multi_arm_inference(
         "contrasts": contrasts,
         "omnibus": {
             "method": "stratified_wald_omnibus",
+            "reliability": reliability("weighted_risk_differences", p_value, reasons,
+                                       degenerate=rank == 0),
+            "constant_cell_count": int(constant_cells),
             "statistic": statistic,
             "p_value": p_value,
             "degrees_of_freedom": int(degrees_of_freedom),

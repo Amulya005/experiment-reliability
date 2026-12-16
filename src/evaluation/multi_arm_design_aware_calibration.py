@@ -52,6 +52,7 @@ def _holm_two(p_values: np.ndarray) -> np.ndarray:
 def _wald_global(
     estimates: np.ndarray,
     covariance: np.ndarray,
+    *, outside_space: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Rank-aware Wald omnibus test with covariance-column-space guard."""
     n = estimates.shape[0]
@@ -67,6 +68,8 @@ def _wald_global(
         residual = beta - cov @ inverse @ beta
         tolerance = 1e-10 * max(1.0, float(np.linalg.norm(beta)))
         estimable = float(np.linalg.norm(residual)) <= tolerance
+        if outside_space is not None:
+            outside_space[i] = not estimable
         if rank == 0:
             if float(np.linalg.norm(beta)) <= tolerance:
                 p_values[i] = 1.0
@@ -140,7 +143,10 @@ def _multi_arm_arrays(
     ).sum(axis=1)
     covariance[:, 0, 1] = shared_control_covariance
     covariance[:, 1, 0] = shared_control_covariance
-    global_p, global_statistic, covariance_rank = _wald_global(effects, covariance)
+    outside_space = np.zeros(len(effects), dtype=bool)
+    global_p, global_statistic, covariance_rank = _wald_global(
+        effects, covariance, outside_space=outside_space
+    )
     global_estimable = (covariance_rank > 0) & np.isfinite(global_p)
 
     pooled_rates = conversions.sum(axis=2) / observed_n.sum(axis=2)
@@ -157,9 +163,14 @@ def _multi_arm_arrays(
         "global_statistic": global_statistic,
         "covariance_rank": covariance_rank,
         "global_estimable": global_estimable,
+        "outside_space": outside_space,
         "pooled_crude_effects": pooled_effects,
         "assigned_n": assigned_n.sum(axis=2),
         "observed_n": observed_n.sum(axis=2),
+        "total_conversions": conversions.sum(axis=(1, 2)),
+        "zero_event_cells": (conversions == 0).sum(axis=(1, 2)),
+        "zero_event_arms": (conversions.sum(axis=2) == 0).sum(axis=1),
+        "estimated_covariance": covariance,
     }
 
 
@@ -363,6 +374,12 @@ def run_multi_arm_design_aware_calibration(
                                         "global_wald_p_value": None if not global_estimable[iteration] else float(result["global_p"][iteration]),
                                         "global_wald_statistic": None if not global_estimable[iteration] else float(result["global_statistic"][iteration]),
                                         "global_wald_rank": int(result["covariance_rank"][iteration]),
+                                        "total_conversions": int(result["total_conversions"][iteration]),
+                                        "zero_event_cells": int(result["zero_event_cells"][iteration]),
+                                        "zero_event_arms": int(result["zero_event_arms"][iteration]),
+                                        "estimated_cov_aa": float(result["estimated_covariance"][iteration, 0, 0]),
+                                        "estimated_cov_ab": float(result["estimated_covariance"][iteration, 0, 1]),
+                                        "estimated_cov_bb": float(result["estimated_covariance"][iteration, 1, 1]),
                                         "treatment_a_effect": float(effects[iteration, 0]),
                                         "treatment_b_effect": float(effects[iteration, 1]),
                                         "treatment_a_cmh_p_value": float(result["pairwise_p"][iteration, 0]),

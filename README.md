@@ -25,6 +25,24 @@ The project is positioned as an **independent experiment audit and statistical r
 
 See [docs/design_aware_calibration_and_reliability.md](docs/design_aware_calibration_and_reliability.md) for the method, assumptions, reproduction command, and claim boundaries.
 
+## Rare-event multi-arm inference
+
+**The universal sparse weighted weak-null calibration problem remains unresolved.** In a three-arm experiment the weighted weak null allows treatment effects to cancel across strata. Fisher's sharp null requires no change in any unit's outcome under any assignment. The optional [design-preserving randomization test](docs/multi_arm_randomization_inference.md) answers the sharp-null question under exchangeable assignment conditional on the declared margins. It cannot replace the weighted Wald test when cancellation is allowed.
+
+The API reports a [reliability object](docs/multi_arm_analysis.md#machine-readable-reliability) with the target, reference, reason codes and a nullable inferential p-value. The UI suppresses unavailable and degenerate test results. A legacy p-value of one does not establish equivalence. An asymptotic status only means that no configured warning fired.
+
+The [confirmation study](reports/rare_stage1.csv) used 2,000 trials in each of 24 settings, including four supplemental settings. At N = 1,200, baseline risk 1%, unequal allocation and heterogeneous stratum risks, the following results use a nominal 5% level.
+
+| Simulation setting and test | Blocked | Stratified independent |
+|---|---:|---:|
+| Common risks within each stratum, Wald | 10.95% | 9.20% |
+| Common risks within each stratum, Fisher with 399 draws | 4.35% | 4.80% |
+| Zero weighted effects with cancellation, Wald | 8.20% | 11.35% |
+
+These are simulated rejection rates. The [historical audit](reports/rare_event_final_audit.md) includes pointwise Wilson intervals, coverage, power and failed checks. In the [subsequent study](reports/rare_event_hardening.md), independent exact calculations matched production enumeration for five tiny experiments under each of two designs. The restricted bootstrap remains **exploratory** and is not a production correction. Conservative bounds missed every modest-lift alternative in the tested N = 1,200 setting.
+
+[Reproduce the studies](docs/rare_event_reproduction.md) or read the [portfolio summary](docs/rare_event_portfolio.md). Local publication checks passed 225 Python tests with one dependency warning and built the TypeScript frontend. CI and deployment are separate checks.
+
 ## Architecture
 
 ```mermaid
@@ -133,7 +151,7 @@ See [docs/randomization_designs.md](docs/randomization_designs.md) and [docs/mul
 
 - Complete-case conversion comparisons exclude missing outcomes; the project separately reports missingness and identification bounds. Scenario-based MNAR outputs depend on analyst-entered assumptions and do not create p-values or confidence intervals.
 - The Pearson omnibus and independent-allocation tests are asymptotic; sparse expected counts are flagged. Fixed-size checks are deterministic comparisons, not hypothesis tests.
-- Blocked/stratified diagnostics need the actual stratum/block variable and the correct design configuration. Clustered, covariate-adaptive, rerandomized, unequal-probability, and time-varying designs are not yet implemented.
+- Blocked/stratified diagnostics need the actual stratum/block variable and the correct design configuration. Unequal arm shares are supported. Clustered, covariate-adaptive, rerandomized and time-varying designs, and individual assignment propensities varying within a stratum, are outside this analysis.
 - Fixed-size count checks derive expected counts from the observed frame size and supplied shares; they cannot identify entirely missing assignment records without an external planned total or roster.
 - The Hillstrom source does not supply an exposure field or proof of the exact allocation procedure in the upload; those diagnostics must remain not run unless supported by source documentation.
 - No authentication, saved history, database, deployment, rate limiting, or production observability is configured. The API code does not persist CSV uploads, but real hosting infrastructure may log request metadata.
