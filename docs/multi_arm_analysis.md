@@ -65,8 +65,26 @@ Every arm must have at least two observed outcomes in every stratum. Incomplete 
 
 ### When design-adjusted inference is not estimable
 
-If any analyzed arm is absent from a stratum or has fewer than two observed outcomes in an arm/stratum cell, design-adjusted inference is not estimable. The audit endpoint continues to return allocation diagnostics and a visibly labeled pooled fallback for context only, setting `design_inference_status=not_estimable`. The pooled fallback is not a substitute for design-adjusted inference. Missing or blank stratum labels remain input validation errors.
+An arm with no observed outcomes overall fails input validation. For otherwise valid data, if any analyzed arm is absent from a stratum or has fewer than two observed outcomes in an arm/stratum cell, design-adjusted inference is not estimable. The audit endpoint continues to return allocation diagnostics and a visibly labeled pooled fallback for context only, setting `design_inference_status=not_estimable`. The pooled fallback is not a substitute for design-adjusted inference. Missing or blank stratum labels remain input validation errors.
 
 ### Rank-deficient covariance handling
 
-The multi-arm global Wald test checks whether the estimated contrast vector lies in the column space of its estimated covariance matrix before applying a pseudoinverse. If any estimated contrast component lies in a zero-variance direction, the global statistic and p-value are reported as not estimable rather than silently projecting that component away. When the covariance is rank-deficient but the effect vector lies in its column space, the test uses the numerical covariance rank as its degrees of freedom and labels the result accordingly. A zero-rank covariance remains explicitly degenerate.
+The multi-arm global Wald test checks whether the estimated contrast vector lies in the column space of its estimated covariance matrix before applying a pseudoinverse. If any estimated contrast component lies in a zero-variance direction, the global statistic and p-value are reported as not estimable rather than silently projecting that component away. When the covariance is rank-deficient but the effect vector lies in its column space, the test uses the numerical covariance rank as its degrees of freedom and labels the result accordingly. At zero rank, zero contrasts yield a degenerate sentinel. Nonzero contrasts are unavailable.
+
+### Machine-readable reliability
+
+The omnibus result, both comparison families and optional randomization result each carry a `reliability` object. Read `target` before selecting an inference. The unadjusted `inferential_p_value` is null for degenerate and unavailable results. Never replace this null with the legacy p-value. For multiplicity decisions use the existing family-specific Holm value only when the comparison is informative. The metadata describes the test. Wald intervals have their own confidence_interval_status and can be unavailable even when the CMH test exists.
+
+| Status | Handling |
+|---|---|
+| asymptotic | No configured warning fired. Calibration still depends on assumptions and sample size. |
+| caution | Review reason_codes, design and uncertainty before interpreting the estimate. |
+| unavailable | The requested test cannot be reported. Any pooled fallback marked diagnostic_only is descriptive. |
+| degenerate | No informative inference. Ignore the legacy p=1 sentinel. |
+| exact or monte_carlo | Conditional reference used for an informative test, subject to the stated assignment assumptions. |
+
+The reference field describes the test family even when status is cautionary. The equivalence_test field is always false. A genuine p=1 with positive variance can occur and never establishes equivalence. Sparse expected counts, constant cells, rank loss, missing outcomes, all sampled statistics tied and insufficient support have distinct reason codes. Status is local to each test and does not supersede audit findings.
+
+The Python randomization result keeps an integer assignment_space_size. In API responses beyond the safe JavaScript integer range, assignment_space_decimal carries the exact string. When the value would overflow a browser number, assignment_space_size also uses the decimal string. Consumers should accept that union. The frontend abbreviates large values.
+
+See the [hardening study](../reports/rare_event_hardening.md) for limitations and validation evidence.

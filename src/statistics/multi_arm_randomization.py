@@ -5,6 +5,8 @@ from itertools import combinations
 from math import factorial
 from typing import Iterator
 
+from src.statistics.reliability import reliability
+
 import numpy as np
 import pandas as pd
 
@@ -176,11 +178,14 @@ def run_multi_arm_randomization_test(
     observed_stat = _statistic(labels, outcome, groups, arms)
     tolerance = 1e-12 * max(1.0, abs(observed_stat))
     exceedances = 0
+    ties = 0
 
     if selected_method == "exact":
         evaluated = 0
         for candidate in _iter_joint_assignments(conditional_groups, arms, len(data)):
-            exceedances += _statistic(candidate, outcome, groups, arms) >= observed_stat - tolerance
+            candidate_stat = _statistic(candidate, outcome, groups, arms)
+            exceedances += candidate_stat >= observed_stat - tolerance
+            ties += abs(candidate_stat - observed_stat) <= tolerance
             evaluated += 1
         if evaluated != assignment_space:
             raise RuntimeError(f"Enumerated {evaluated} assignments; expected {assignment_space}.")
@@ -193,13 +198,23 @@ def run_multi_arm_randomization_test(
             candidate = labels.copy()
             for indices, _counts in conditional_groups:
                 candidate[indices] = rng.permutation(labels[indices])
-            exceedances += _statistic(candidate, outcome, groups, arms) >= observed_stat - tolerance
+            candidate_stat = _statistic(candidate, outcome, groups, arms)
+            exceedances += candidate_stat >= observed_stat - tolerance
+            ties += abs(candidate_stat - observed_stat) <= tolerance
         resamples = n_resamples
         p_value = (exceedances + 1) / (resamples + 1)
         p_method = "monte_carlo_plus_one"
 
+    fixed = all(np.ptp(outcome[idx]) == 0 or len(set(labels[idx])) == 1 for idx in groups)
+    degenerate = fixed or (selected_method == "exact" and ties == resamples)
+    reasons = ["constant_statistic"] if degenerate else (
+        ["all_sampled_statistics_tied"] if ties == resamples else []
+    )
     return {
         "method": "design_preserving_randomization_test",
+        "tie_count": int(ties),
+        "reliability": reliability("fisher_sharp_null", float(p_value), reasons,
+                                   degenerate=degenerate, reference=selected_method),
         "test_type": "omnibus_fisher_sharp_null",
         "statistic_name": "sum_within_stratum_pearson_arm_outcome_statistics",
         "statistic": float(observed_stat),

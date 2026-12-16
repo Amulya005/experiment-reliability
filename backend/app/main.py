@@ -283,6 +283,14 @@ async def audit_csv(
                     max_exact_assignments=randomization_max_exact_assignments,
                     alpha=alpha,
                 )
+                # JSON numbers above 2**53-1 lose integer precision in browsers.
+                randomization = report["multi_arm_analysis"]["randomization_inference"]
+                if randomization["assignment_space_size"] > 2**53 - 1:
+                    from decimal import Decimal
+                    space = randomization["assignment_space_size"]
+                    randomization["assignment_space_decimal"] = str(Decimal(space))
+                    if space > float.fromhex("0x1.fffffffffffffp+1023"):
+                        randomization["assignment_space_size"] = randomization["assignment_space_decimal"]
             if missing_rates_map is not None:
                 report["multi_arm_analysis"]["sensitivity_analysis"] = run_multi_arm_mnar_sensitivity(
                     frame,

@@ -5,6 +5,8 @@ import math
 from itertools import combinations
 from typing import Any
 
+from src.statistics.reliability import reliability
+
 import numpy as np
 import pandas as pd
 from scipy.stats import chi2_contingency, fisher_exact
@@ -128,6 +130,17 @@ def run_multi_arm_inference(
             "caution": caution,
         }
 
+        reasons = []
+        if sparse:
+            reasons.append("sparse_expected_cells")
+        if any(s["missing_n"] for s in summaries.values()):
+            reasons.append("missing_outcomes")
+        constant = omnibus_method == "degenerate_no_outcome_variation"
+        if constant:
+            reasons.append("constant_outcome")
+        omnibus["reliability"] = reliability("pooled_association", float(omnibus_p),
+                                             reasons, degenerate=constant)
+
     def contrast(left: str, right: str) -> dict[str, Any]:
         if design_result is not None:
             result = dict(design_result["contrasts"][(left, right)])
@@ -160,6 +173,14 @@ def run_multi_arm_inference(
         ci_low, ci_high = confint_proportions_2indep(x1, n1, x0, n0, method="newcomb", alpha=alpha)
         n1_all, n0_all = left_stats["assigned_n"], right_stats["assigned_n"]
         n1_missing, n0_missing = left_stats["missing_n"], right_stats["missing_n"]
+        reasons = []
+        if method == "fisher_exact_sparse":
+            reasons.append("sparse_expected_cells")
+        if n1_missing or n0_missing:
+            reasons.append("missing_outcomes")
+        constant = x1 + x0 in (0, n1+n0)
+        if constant:
+            reasons.append("constant_outcome")
         lower = x1 / n1_all - (x0 + n0_missing) / n0_all
         upper = (x1 + n1_missing) / n1_all - x0 / n0_all
         return {
@@ -177,6 +198,8 @@ def run_multi_arm_inference(
             "ci_high": float(ci_high),
             "p_value": p_value,
             "test_method": method,
+            "reliability": reliability("pooled_association", p_value, reasons,
+                                       degenerate=constant, reference="exact" if method == "fisher_exact_sparse" else "asymptotic"),
             "confidence_interval_method": "newcombe_score_interval",
             "missing_outcome_bounds": {"lower": float(lower), "upper": float(upper)},
         }

@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 from scipy.stats import chi2, chisquare
 
+from src.statistics.reliability import reliability
 from src.statistics.multi_arm import run_multi_arm_inference
 from src.statistics.design_aware import DesignInferenceNotEstimable
 
@@ -30,6 +31,11 @@ def audit_multi_arm_experiment(
         analysis["strata_column"] = strata_column
         analysis["design_inference_status"] = "not_estimable"
         analysis["design_inference_note"] = str(exc)
+        for item in [analysis["omnibus"], *analysis["planned_control_comparisons"],
+                     *analysis["all_pairwise_secondary_comparisons"]]:
+            target = "weighted_risk_differences" if item is analysis["omnibus"] else "within_stratum_association"
+            item["reliability"] = reliability(target, None, ["insufficient_cell_support", "pooled_fallback"])
+            item["diagnostic_only"] = True
         analysis["inference_note"] = (
             f"DESIGN-ADJUSTED INFERENCE NOT ESTIMABLE for {allocation_design}: {exc} "
             "The contrasts and global test below are pooled, unadjusted fallback summaries for diagnostic context only. They are not a substitute for design-adjusted inference."
