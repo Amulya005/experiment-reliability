@@ -65,3 +65,7 @@ frontend/playwright-report/
 
 # Local publisher-supplied dataset
 /data/raw/hillstrom.csv
+
+# Generated GitHub Pages site and simulated reports
+/frontend/pages-data/
+/frontend/dist-pages/

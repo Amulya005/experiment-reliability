@@ -252,3 +252,25 @@ details[open]>summary>svg:last-child {transform:rotate(180deg)}
 }
 .actions {flex-wrap:wrap}
 @media(max-width:420px){.actions {gap:12px}.secondary {padding:10px}.settings input,.settings select {font-size:16px}}
+
+/* GitHub Pages demo */
+.portfolio a {display:inline-flex;align-items:center;gap:5px}
+.portfolio .source {color:white;font-size:14px;text-decoration:none}
+.portfolio .local-guide {display:grid;gap:5px;max-width:310px;font-size:14px;color:var(--muted);border-left:3px solid #36a99b;padding-left:15px}
+.local-guide a,.portfolio footer a {color:var(--accent);font-weight:600}
+.scenarios {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.scenarios button {display:flex;align-items:center;gap:12px;text-align:left;font-weight:600;background:white;border:1px solid var(--rule);padding:15px;border-radius:10px}
+.scenarios svg {flex:none;color:var(--accent)}
+.scenarios svg:last-child {margin-left:auto}
+.scenarios button:hover,.scenarios button[aria-pressed=true] {border-color:var(--accent);background:#e6f7f3}
+.scenarios button[aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--accent)}
+.portfolio .results {margin:16px 0}
+.portfolio .results:focus-visible {outline:2px solid var(--accent)}
+@media(max-width:1050px){.scenarios {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:950px){.portfolio .local-guide {max-width:none}}
+@media(max-width:650px){
+  .scenarios {gap:7px}
+  .scenarios button {align-items:flex-start;flex-direction:column;padding:10px;gap:5px;font-size:14px;position:relative}
+  .scenarios svg:last-child {position:absolute;right:10px}
+  .scenarios small {display:none}
+}

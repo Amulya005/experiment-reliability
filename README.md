@@ -18,6 +18,23 @@ Open **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. Select **Try Live Demo*
 
 [A/B results](docs/screenshots/redesign/after/healthy-1440.png) · [Blocked analysis](docs/screenshots/redesign/after/blocked-1440.png) · [Rare outcomes](docs/screenshots/redesign/after/rare-1440.png) · [Mobile](docs/screenshots/redesign/after/healthy-390.png)
 
+## GitHub Pages demo
+
+The static build shows six precomputed simulations. Each JSON download comes from the same FastAPI routes used by the local app. Uploads and custom calculations require the [local application](#try-it-locally).
+
+From the repository root with the Python environment activated, frontend dependencies installed and Playwright set up as below, run:
+
+~~~sh
+python -m scripts.generate_pages
+npm --prefix frontend run build:pages
+npm --prefix frontend run test:pages
+npm --prefix frontend run preview:pages
+~~~
+
+Open [the local Pages preview](http://127.0.0.1:4272/experiment-reliability/). Generated reports and build output are ignored by Git. The workflow pins the Python runtime and statistical packages. Software versions and input hashes are recorded in each report.
+
+After approval and merge, set **Settings → Pages → Source** to **GitHub Actions**. In **Actions → GitHub Pages demo → Run workflow**, choose **master**. Pull requests only build and test. Only the manual master run publishes `frontend/dist-pages` to `https://amulya005.github.io/experiment-reliability/`.
+
 ## Engineering and statistical scope
 
 - **React + TypeScript** displays effect estimates, confidence intervals, diagnostic severity and reliability warnings. Exports include the dataset digest, configuration and software versions.
