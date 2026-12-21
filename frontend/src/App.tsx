@@ -18,13 +18,16 @@ const pp = (value: number) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(2
 const pText = (value: number | null) => value === null ? 'Not estimable' : value.toPrecision(3);
 const ciText = (low: number | null, high: number | null) => low === null || high === null ? 'Not estimable' : `${pp(low)} to ${pp(high)}`;
 
-const demos = [
+export const simulations = [
   { id: 'healthy', title: 'Healthy A/B test', detail: 'Balanced allocation and matching exposure', Icon: Users },
   { id: 'allocation', title: 'Allocation mismatch', detail: 'Check an unexpected sample ratio', Icon: Scale },
   { id: 'exposure', title: 'Exposure mismatch', detail: 'Compare assignment with delivery', Icon: Split },
   { id: 'missing', title: 'Missing outcomes', detail: 'Explore conversion assumptions', Icon: FileQuestion },
   { id: 'multi', title: 'Three-arm experiment', detail: 'Compare treatments across two blocks', Icon: Layers3 },
   { id: 'rare', title: 'Rare conversions', detail: 'Inspect sparse cells and the sharp null', Icon: TriangleAlert },
+];
+const demos = [
+  ...simulations,
   { id: 'hillstrom', title: 'Hillstrom email study', detail: 'Local data · 64,000 assignments', Icon: Mail },
 ];
 
@@ -576,39 +579,11 @@ export default function App() {
         <button className="primary" onClick={runAudit} disabled={!file || busy} aria-busy={busy}>{busy ? <><span className="spinner"/> Analyzing experiment…</> : <>Run experiment audit <span>→</span></>}</button>
         {apiState === 'offline' && <p className="api-help">The service is unreachable. Check your connection and retry.</p>}
       </fieldset></div>
-      <details id="methods" className="boundary"><summary>Methods and research limitations</summary>
-      <p>Wald inference can reject too often with rare outcomes. The optional Fisher test asks whether any individual outcome would change under reassignment. It cannot replace a weighted average-effect test. Universal sparse weighted weak-null calibration remains unresolved. The restricted bootstrap is exploratory and unavailable here.</p></details>
+      <Methods/>
       {report && <section id="results" ref={results} tabIndex={-1} className="results" aria-live="polite">
         <div className="result-heading"><div><div className="eyebrow">Audit results</div><h2>{demos.find(d=>d.id===example)?.title ?? report.file_name}</h2>
           {example && <span className="muted">{example==='hillstrom'?'Real-world':'Simulated'} · {report.file_name}</span>}<p>{report.rows_received.toLocaleString()} rows analyzed · {report.missing_outcomes.toLocaleString()} missing outcomes</p></div><div className="actions"><a href="#settings">Edit setup</a><button className="secondary" onClick={downloadReport}><ArrowDownToLine size={16}/> Export JSON</button></div></div>
-        {report.multi_arm_analysis?.omnibus.reliability &&
-          ['caution','degenerate','unavailable'].includes(report.multi_arm_analysis.omnibus.reliability.status) &&
-          <div className="tipping-note" role="note"><b>Omnibus inference: {report.multi_arm_analysis.omnibus.reliability.status}</b>
-            <p>Review the method limitations below. Data quality checks do not establish statistical reliability.</p></div>}
-        <div className={`status-banner ${report.overall_status}`}><div className="status-symbol">{report.overall_status === 'no_major_issues_detected' ? <CheckCircle2/> : <CircleAlert/>}</div><div><strong>{statusLabel(report.overall_status)}</strong><p>{report.interpretation}</p>
-          {report.second_opinion?.comparisons.some(c=>c.direction_reversal) &&
-            <p className="tipping-note">The crude and standardized effects differ in direction. Review the estimator comparison before interpreting lift.</p>}
-          {report.participant_unit_audit?.status==='detected' && <p>{report.participant_unit_audit.interpretation}</p>}
-          {example==='hillstrom' && <p>Exposure and planned allocation are unverified. Independent assignment is assumed.</p>}</div></div>
-
-        {report.multi_arm_analysis ? <>
-          <Overview report={report}/><MultiArmResults analysis={report.multi_arm_analysis}/>
-          <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
-          <div className="finding-list">{findings(report)}</div>
-        </> : report.inference ? <>
-        <Overview report={report}/>
-        {report.inference.design_inference_status === 'not_estimable' && <div className="tipping-note"><b>Design-adjusted inference unavailable</b><p>{report.inference.design_inference_note} Pooled results are descriptive only. No adjusted test is available.</p></div>}
-        <details className="technical"><summary>Inference method and assumptions</summary> {report.inference.test_method.replaceAll('_', ' ')} · {report.inference.inference_note ?? 'The estimate, test, and confidence interval use observed outcomes grouped by randomized assignment.'} Missing-outcome bounds use all randomized participants and extreme assumptions about missing binary outcomes; they are not confidence limits.</details>
-        <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
-        <div className="finding-list">{findings(report)}</div>
-        {report.sensitivity_analysis && <SensitivityResults analysis={report.sensitivity_analysis}/>}
-        </> : null}
-        <details className="technical"><summary>Participant integrity, estimator checks and reproducibility</summary>
-          <ReliabilityEvidence report={report}/>
-          <code>{report.reproducibility_manifest?.dataset_sha256}</code>
-        </details>
-        <details className="technical"><summary>Interpretation limitations</summary><p>{report.decision_guidance} An audit status does not prove an experiment valid or invalid. Diagnostics are screening signals and should be interpreted in the context of the randomization design and data collection process.</p></details>
-        <div className="privacy"><ShieldCheck size={16}/>{report.privacy}</div>
+        <ReportContent report={report} localStudy={example==='hillstrom'}/>
       </section>}
       <footer><span>Experiment Reliability | Experimentation Analytics Platform</span><span>Transparent inference. No automatic ship / no-ship decisions.</span></footer>
     </main>
@@ -702,5 +677,43 @@ function Overview({report}:{report:AuditReport}) {
     <Comparison rows={rows} missing={!!missing} standardized={standardized}/>
     {interval && <Interval label="Treatment minus control" effect={effect} low={a.ci_low} high={a.ci_high} alpha={a.alpha}/>}
     <p className="muted">{rows.map(r=>r.name+' · '+r.assigned+' assigned, '+r.missing+' missing').join(' / ')}. Missing-outcome bounds {pp(bounds.lower)} to {pp(bounds.upper)} (extreme scenarios).</p>
+  </>;
+}
+
+export function Methods() {
+  return <details id="methods" className="boundary"><summary>Methods and research limitations</summary>
+      <p>Wald inference can reject too often with rare outcomes. The optional Fisher test asks whether any individual outcome would change under reassignment. It cannot replace a weighted average-effect test. Universal sparse weighted weak-null calibration remains unresolved. The restricted bootstrap is exploratory and unavailable here.</p></details>;
+}
+
+export function ReportContent({report, localStudy=false}: {report:AuditReport; localStudy?:boolean}) {
+  return <>
+    {report.multi_arm_analysis?.omnibus.reliability &&
+      ['caution','degenerate','unavailable'].includes(report.multi_arm_analysis.omnibus.reliability.status) &&
+      <div className="tipping-note" role="note"><b>Omnibus inference: {report.multi_arm_analysis.omnibus.reliability.status}</b>
+        <p>Review the method limitations below. Data quality checks do not establish statistical reliability.</p></div>}
+    <div className={`status-banner ${report.overall_status}`}><div className="status-symbol">{report.overall_status === 'no_major_issues_detected' ? <CheckCircle2/> : <CircleAlert/>}</div><div><strong>{statusLabel(report.overall_status)}</strong><p>{report.interpretation}</p>
+      {report.second_opinion?.comparisons.some(c=>c.direction_reversal) &&
+        <p className="tipping-note">The crude and standardized effects differ in direction. Review the estimator comparison before interpreting lift.</p>}
+      {report.participant_unit_audit?.status==='detected' && <p>{report.participant_unit_audit.interpretation}</p>}
+      {localStudy && <p>Exposure and planned allocation are unverified. Independent assignment is assumed.</p>}</div></div>
+
+    {report.multi_arm_analysis ? <>
+      <Overview report={report}/><MultiArmResults analysis={report.multi_arm_analysis}/>
+      <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
+      <div className="finding-list">{findings(report)}</div>
+    </> : report.inference ? <>
+    <Overview report={report}/>
+    {report.inference.design_inference_status === 'not_estimable' && <div className="tipping-note"><b>Design-adjusted inference unavailable</b><p>{report.inference.design_inference_note} Pooled results are descriptive only. No adjusted test is available.</p></div>}
+    <details className="technical"><summary>Inference method and assumptions</summary> {report.inference.test_method.replaceAll('_', ' ')} · {report.inference.inference_note ?? 'The estimate, test, and confidence interval use observed outcomes grouped by randomized assignment.'} Missing-outcome bounds use all randomized participants and extreme assumptions about missing binary outcomes; they are not confidence limits.</details>
+    <div className="section-heading findings-heading"><div><span className="step">03</span><h2>Diagnostic findings</h2></div><span className="muted">{report.detected_finding_count} flagged · {report.not_run_finding_count} not run</span></div>
+    <div className="finding-list">{findings(report)}</div>
+    {report.sensitivity_analysis && <SensitivityResults analysis={report.sensitivity_analysis}/>}
+    </> : null}
+    <details className="technical"><summary>Participant integrity, estimator checks and reproducibility</summary>
+      <ReliabilityEvidence report={report}/>
+      <code>{report.reproducibility_manifest?.dataset_sha256}</code>
+    </details>
+    <details className="technical"><summary>Interpretation limitations</summary><p>{report.decision_guidance} An audit status does not prove an experiment valid or invalid. Diagnostics are screening signals and should be interpreted in the context of the randomization design and data collection process.</p></details>
+    <div className="privacy"><ShieldCheck size={16}/>{report.privacy}</div>
   </>;
 }
