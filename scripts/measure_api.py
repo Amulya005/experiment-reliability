@@ -68,16 +68,19 @@ def main():
                 if child.poll() is not None:
                     raise RuntimeError("API failed to start")
                 try:
-                    client.get("/api/ready").raise_for_status()
+                    readiness = client.get("/api/ready").raise_for_status().json()
                     break
                 except httpx.ConnectError:
                     time.sleep(.25)
+            else:
+                raise RuntimeError("API did not become ready")
             blocked = dict(control_arm="Control", allocation_design="blocked_fixed_size")
             cases = [
                 ("healthy", {}), ("multi", blocked),
                 ("rare", dict(blocked, randomization_inference=True, randomization_resamples=999)),
-                ("hillstrom", dict(control_arm="No E-Mail")),
             ]
+            if readiness.get("hillstrom_available") is True:
+                cases.append(("hillstrom", dict(control_arm="No E-Mail")))
             measurements = [measure(client, process, name, params) for name, params in cases]
         summary = dict(os=platform.system(), python=platform.python_version(),
                        logical_cpus=os.cpu_count(), measurements=measurements)
