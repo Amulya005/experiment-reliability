@@ -8,7 +8,22 @@ Use the Hillstrom MineThatData E-Mail Analytics Challenge: 64,000 customers were
 - [TensorFlow Datasets Hillstrom catalog](https://www.tensorflow.org/datasets/catalog/hillstrom)
 - [scikit-uplift Hillstrom dataset documentation](https://www.uplift-modeling.com/en/latest/api/datasets/fetch_hillstrom.html)
 
-The repository already contains the raw file at `data/raw/hillstrom.csv`; this validation does not replace or modify it.
+### Optional local data
+
+Follow the dataset download link on [Kevin Hillstrom’s MineThatData post](https://blog.minethatdata.com/2008/05/best-answer-e-mail-analytics-challenge.html). Check the publisher’s terms first. If the link is unavailable, request access directly from the publisher. Save your authorized CSV as `data/raw/hillstrom.csv` locally. Never commit or mirror it. Default tests use synthetic fixtures. The [historical aggregate report](../reports/hillstrom_real_data_results.md) remains available without the CSV.
+
+For an optional loopback-only browser check, run these commands at the repository root in PowerShell. The final command restores the six simulated demos.
+
+~~~powershell
+docker compose -f docker-compose.yml -f docker-compose.hillstrom.yml up -d --build --force-recreate --wait
+$env:E2E_URL = "http://127.0.0.1:8080"
+$env:E2E_HILLSTROM = "1"
+try { npm.cmd --prefix frontend run e2e } finally {
+  Remove-Item Env:E2E_HILLSTROM
+  docker compose up -d --force-recreate --wait
+}
+~~~
+
 
 ## What counts as messy in this source
 
@@ -40,7 +55,8 @@ The script also verifies the default 121-point (11 × 11) grid and reports the t
 
 ```powershell
 python -m src.evaluation.hillstrom_validation --data data/raw/hillstrom.csv --output-dir reports/generated
-python -m pytest -q tests/test_hillstrom_validation.py
+python -m src.evaluation.analyze_hillstrom_multi_arm --data data/raw/hillstrom.csv --output-dir reports/generated
+python -m pytest -q tests/test_hillstrom_validation.py tests/test_hillstrom_multi_arm.py
 ```
 
 Outputs:
