@@ -59,3 +59,9 @@ tests/test_scenarios_and_audit.py.pre-*
 # Local MNAR integration notes and smoke-test data
 /README-APPLY.md
 /smoke-test.csv
+# Local browser artifacts, including traces with form data
+frontend/test-results/
+frontend/playwright-report/
+
+# Local publisher-supplied dataset
+/data/raw/hillstrom.csv

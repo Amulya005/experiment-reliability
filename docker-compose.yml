@@ -3,19 +3,35 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    ports:
-      - "8000:8000"
     environment:
-      CORS_ORIGINS: http://localhost:5173,http://localhost:8080
-      MAX_UPLOAD_BYTES: 10485760
-      MAX_CSV_ROWS: 250000
+      CORS_ORIGINS: ""
+      ENABLE_HILLSTROM: "0"
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+      MAX_CSV_ROWS: ${MAX_CSV_ROWS:-250000}
+      MAX_ARMS: ${MAX_ARMS:-12}
+      MAX_STRATA: ${MAX_STRATA:-100}
+      MAX_CONCURRENT_AUDITS: ${MAX_CONCURRENT_AUDITS:-2}
+      MAX_RANDOMIZATION_WORK: ${MAX_RANDOMIZATION_WORK:-120000000}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-60}
+    mem_limit: 1g
+    cpus: 1.0
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
   web:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-      args:
-        VITE_API_URL: http://localhost:8000
-    ports:
-      - "8080:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    environment:
+      API_UPSTREAM: api:8000
+    ports:
+      - "127.0.0.1:8080:8080"
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777

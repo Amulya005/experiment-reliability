@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import csv
 import io
+from threading import BoundedSemaphore
+from functools import wraps
 import json
 import math
 import os
@@ -9,9 +12,12 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .examples import hillstrom_available, router as examples
+from .limits import RequestLimits, limit
 from src.auditing.audit import audit_experiment
 from src.auditing.multi_arm_audit import audit_multi_arm_experiment
 from src.auditing.independent_audit import (
@@ -28,8 +34,12 @@ from src.statistics.missingness_sensitivity import (
 )
 
 APP_VERSION = "0.4.0"
-MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
-MAX_ROWS = int(os.getenv("MAX_CSV_ROWS", "250000"))
+MAX_UPLOAD_BYTES = limit("MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
+MAX_ROWS = limit("MAX_CSV_ROWS", 250000)
+MAX_ARMS = limit("MAX_ARMS", 12)
+MAX_STRATA = limit("MAX_STRATA", 100)
+MAX_WORK = limit("MAX_RANDOMIZATION_WORK", 120_000_000)
+SLOTS = BoundedSemaphore(limit("MAX_CONCURRENT_AUDITS", 2))
 BINARY_COLUMNS = {"assigned_treatment", "converted", "exposed_treatment", "stratum", "participant_id"}
 MULTI_ARM_COLUMNS = {"assigned_arm", "converted", "exposed_arm", "stratum", "participant_id"}
 
@@ -40,7 +50,7 @@ app = FastAPI(
         "Upload a randomized experiment CSV and receive complete-case inference, "
         "missing-outcome identification bounds, transparent data-quality diagnostics, "
         "optional pattern-mixture sensitivity analysis, and native multi-arm comparisons. Uploaded data are "
-        "processed in memory and are not persisted by this API."
+        "analyzed per request without a dataset store. Multipart parsing can use temporary disk space."
     ),
 )
 
@@ -48,6 +58,10 @@ origins = [x.strip() for x in os.getenv(
     "CORS_ORIGINS",
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"
 ).split(",") if x.strip()]
+if "*" in origins:
+    raise ValueError("Configure explicit CORS origins")
+app.include_router(examples)
+app.add_middleware(RequestLimits, max_bytes=MAX_UPLOAD_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -155,8 +169,59 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "experiment-reliability-api", "version": APP_VERSION}
 
 
+@app.get("/api/ready")
+def ready():
+    if not SLOTS.acquire(blocking=False):
+        raise HTTPException(503, "Analysis capacity reached.")
+    SLOTS.release()
+    return {"status": "ready", "hillstrom_available": hillstrom_available(),
+            "max_upload_bytes": MAX_UPLOAD_BYTES, "max_rows": MAX_ROWS}
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_settings(request, exc):
+    return JSONResponse({"detail": "Check the upload and analysis parameter types and ranges."},
+                        status_code=422)
+
+
+def bounded_worker(fn):
+    # A timed-out HTTP request cannot cancel an already running native calculation.
+    # Retain its slot until the worker actually returns.
+    @wraps(fn)
+    def run(*args, **kwargs):
+        if not SLOTS.acquire(blocking=False):
+            raise HTTPException(503, "Analysis capacity reached. Retry shortly.")
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            SLOTS.release()
+    return run
+
+
+def parse_csv(raw):
+    try:
+        if b"\x00" in raw:
+            raise ValueError
+        reader = csv.reader(io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline=""),
+                            strict=True)
+        header = next(reader, [])
+        if len(set(header)) != len(header):
+            raise HTTPException(422, "The CSV contains duplicate column names.")
+        if not header or len(header) > 5 or any(not h or len(h) > 64 for h in header):
+            raise HTTPException(422, "Expected one to five named CSV columns.")
+        for index, row in enumerate(reader, 1):
+            if index > MAX_ROWS:
+                raise HTTPException(413, f"The CSV exceeds the {MAX_ROWS:,}-row limit.")
+            if row and (len(row) != len(header) or any(len(cell) > 256 for cell in row)):
+                raise HTTPException(422, "Check row widths and the 256-character cell limit.")
+        return pd.read_csv(io.BytesIO(raw), dtype={"participant_id": "string"})
+    except (csv.Error, UnicodeError, ValueError) as exc:
+        raise HTTPException(422, "Could not parse CSV. Use UTF-8 and consistent quoting.") from exc
+
+
 @app.post("/api/audit")
-async def audit_csv(
+@bounded_worker
+def audit_csv(
     file: UploadFile = File(...),
     expected_allocation_ratio: float = Query(0.5, gt=0, lt=1),
     expected_allocation_by_stratum: str | None = Query(default=None),
@@ -209,18 +274,25 @@ async def audit_csv(
     if file.content_type not in {"text/csv", "application/vnd.ms-excel", "application/octet-stream", None}:
         raise HTTPException(status_code=415, detail="The uploaded file must be a CSV.")
 
-    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    raw = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=f"Maximum upload size is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
     if not raw.strip():
         raise HTTPException(status_code=422, detail="The uploaded file is empty.")
 
-    try:
-        frame = pd.read_csv(io.BytesIO(raw), dtype={"participant_id": "string"})
-    except (pd.errors.ParserError, UnicodeDecodeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=f"Could not parse CSV: {exc}") from exc
-
+    frame = parse_csv(raw)
     schema_mode = _validate_frame(frame)
+    strata = frame["stratum"].nunique() if "stratum" in frame else 1
+    arms = frame["assigned_arm"].nunique() if schema_mode == "multi_arm" else 2
+    if arms > MAX_ARMS or strata > MAX_STRATA:
+        raise HTTPException(413, f"Limit exceeded. Use at most {MAX_ARMS} arms and {MAX_STRATA} strata.")
+    if randomization_inference and schema_mode != "binary":
+        groups = strata if allocation_design in {"stratified_independent", "blocked_fixed_size"} else 1
+        # Exact and automatic modes enumerate only when the support fits this cap.
+        budget = MAX_WORK // (arms * (len(frame) + 10*groups))
+        if budget < 1 or (randomization_method != "exact" and randomization_resamples > budget):
+            raise HTTPException(422, f"Randomization work limit. Reduce rows or use at most {budget} draws.")
+        randomization_max_exact_assignments = min(randomization_max_exact_assignments, budget)
     allocation_by_stratum = None
     if expected_allocation_by_stratum is not None:
         if schema_mode != "binary":
@@ -367,6 +439,6 @@ async def audit_csv(
             raw, filename, frame, schema_mode, analysis_configuration,
             application_version=APP_VERSION,
         ),
-        "privacy": "Processed in memory; this API does not persist uploaded CSV data. Participant identifiers are never returned in audit evidence.",
+        "privacy": "This API does not persist uploaded datasets. Temporary upload files may be used during parsing. Participant identifiers are never returned in audit evidence.",
     })
     return JSONResponse(content=_json_safe(report))

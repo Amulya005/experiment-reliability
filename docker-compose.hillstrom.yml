@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      ENABLE_HILLSTROM: "1"
+    volumes:
+      - type: bind
+        source: ./data/raw/hillstrom.csv
+        target: /app/data/raw/hillstrom.csv
+        read_only: true
+        bind:
+          create_host_path: false
